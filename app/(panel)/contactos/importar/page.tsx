@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { Importar } from "@/componentes/formularios";
-import { exigirUsuario } from "@/src/sesion";
+import { exigirPagina } from "@/src/sesion";
 
 export default async function PaginaImportar() {
-  await exigirUsuario();
+  await exigirPagina("cargar");
   return (
     <div className="pantalla">
       <div className="titulo"><h1>Importar planilla</h1><Link className="boton secundario" href="/contactos">Volver a Clientes</Link></div>

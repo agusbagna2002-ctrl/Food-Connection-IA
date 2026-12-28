@@ -26,13 +26,13 @@ export function ListaPropiedades({ objeto, lista }: { objeto: Objeto; lista: Pro
   };
 
   return (
-    <div className="pantalla">
+    <>
       <div className="titulo">
-        <div><h1>Propiedades</h1><p className="tenue">Los datos que se cargan en cada ficha. Podés sumar los que necesites. La IA no los usa.</p></div>
+        <div><h2>Propiedades</h2><p className="tenue">Los datos que se cargan en cada ficha. Podés sumar los que necesites. La IA no los usa.</p></div>
         <button onClick={() => abrir({ nuevo: "propiedad", para: objeto })}>Nueva propiedad</button>
       </div>
-      <nav className="solapas" aria-label="De qué son">
-        {(Object.entries(NOMBRE_OBJETO) as [Objeto, string][]).map(([o, n]) => <Link key={o} href={`/propiedades?de=${o}`} aria-current={o === objeto ? "page" : undefined}>{n}</Link>)}
+      <nav className="segmentos" aria-label="De qué son">
+        {(Object.entries(NOMBRE_OBJETO) as [Objeto, string][]).map(([o, n]) => <Link key={o} href={`/ajustes/propiedades?de=${o}`} aria-current={o === objeto ? "page" : undefined}>{n}</Link>)}
       </nav>
       {!activas.length && <p className="nada">Todavía no creaste propiedades de {NOMBRE_OBJETO[objeto].toLowerCase()}. Con <b>Nueva propiedad</b> sumás la primera.</p>}
       <div aria-busy={guardando}>
@@ -76,6 +76,6 @@ export function ListaPropiedades({ objeto, lista }: { objeto: Objeto; lista: Pro
           <li key={nombre}><div>{etiquetaDe(nombre)}<p className="incluye">{nombre}</p></div><p>{tipo}</p><p>{obligatoria && <em className="chip">Obligatoria</em>}</p><span /></li>
         ))}</ul>
       </section>
-    </div>
+    </>
   );
 }

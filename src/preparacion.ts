@@ -49,5 +49,5 @@ export async function preparar(d: { nombre: string; email: string; clave: string
   db ??= base();
   if (await hayUsuarios(db)) return "La app ya tiene usuarios. Entrá con tu mail y contraseña.";
   await crearTablas(db);
-  await crearUsuario(db, d.email, d.nombre, d.clave);
+  await crearUsuario(db, d.email, d.nombre, d.clave, "administrador");
 }

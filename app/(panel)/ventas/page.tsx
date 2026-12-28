@@ -2,6 +2,7 @@ import { ORIGENES, pesos, TIPOS } from "@/componentes/formato";
 import { hoyEnArgentina } from "@/src/catalogo";
 import { ETIQUETAS } from "@/src/derivacion";
 import { conversion, masVendidos, ventasPor, ventasPorMes, type Grupo } from "@/src/panel";
+import { puede } from "@/src/permisos";
 import { base } from "@/src/servicios";
 import { exigirUsuario } from "@/src/sesion";
 
@@ -18,7 +19,7 @@ function TablaGrupo({ titulo, columna, grupos, nombres }: { titulo: string; colu
 }
 
 export default async function PaginaVentas() {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const db = base();
   const [meses, productos, tipos, origenes, quienes, c] = await Promise.all([
     ventasPorMes(db), masVendidos(db), ventasPor(db, "categoria"), ventasPor(db, "origen"), ventasPor(db, "tipo"), conversion(db),
@@ -28,7 +29,7 @@ export default async function PaginaVentas() {
   const mayor = Math.max(...meses.map((m) => m.vendido), 1);
   return (
     <div className="pantalla">
-      <div className="titulo"><div><h1>Ventas</h1><p className="tenue">Solo pedidos confirmados por una persona y con total cargado.</p></div><div className="botones"><a className="boton secundario" href="/api/exportar/pedidos">Descargar pedidos</a></div></div>
+      <div className="titulo"><div><h1>Ventas</h1><p className="tenue">Solo pedidos confirmados por una persona y con total cargado.</p></div>{puede(usuario.rol, "cargar") && <div className="botones"><a className="boton secundario" href="/api/exportar/pedidos">Descargar pedidos</a></div>}</div>
       <dl className="numeros">
         <div><dt>Vendido este mes</dt><dd>{pesos(actual.vendido)}</dd></div>
         <div><dt>Pedidos confirmados este mes</dt><dd>{actual.pedidos}</dd></div>

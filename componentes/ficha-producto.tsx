@@ -29,6 +29,7 @@ export function useBorrarProducto() {
 export function FichaProducto({ id }: { id: string }) {
   const { datos, falta } = useTraer<{ producto: FilaProducto; rubros: string[] }>(`/api/panel/productos/${encodeURIComponent(id)}`);
   const borrar = useBorrarProducto();
+  const { puede } = usePanel();
   if (!datos) return <Espera falta={falta} />;
   const { producto: p, rubros } = datos;
   const guardar = (campo: string) => (valor: string) => cambiarProducto(id, campo, valor);
@@ -65,7 +66,7 @@ export function FichaProducto({ id }: { id: string }) {
         <h3>Historial de cambios</h3>
         <Historial objeto="producto" id={id} />
       </section>
-      <button className="enlace borrar" onClick={() => borrar(p, true)}>Eliminar producto</button>
+      {puede("borrar") && <button className="enlace borrar" onClick={() => borrar(p, true)}>Eliminar producto</button>}
     </>
   );
 }

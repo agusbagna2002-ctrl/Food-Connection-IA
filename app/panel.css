@@ -112,6 +112,8 @@ article.flota::before { opacity: 1; }
 .lateral .dato > :is(input, select, textarea) { margin: 0; border-color: transparent; background: transparent; }
 .lateral .dato > :is(input, select, textarea):hover { background: var(--gris); border-color: transparent; }
 .lateral .dato > :is(input, select, textarea):focus { background: var(--papel); border-color: var(--tenue); }
+.lateral .dato > :is(input, select, textarea):disabled { opacity: 1; color: inherit; background: transparent; cursor: default; appearance: none; resize: none; }
+.lateral :is(.etapas, .fichas) button:disabled { opacity: 1; cursor: default; }
 .lateral .dato > [aria-invalid] { border-color: var(--rojo); background: var(--suave); }
 .dato > textarea { field-sizing: content; min-height: 40px; max-height: 240px; }
 
@@ -227,6 +229,24 @@ main:has(> .pantalla:not(.pedidos)) { max-width: none; padding: 16px 24px 48px; 
 .propiedades .acciones .cruz { opacity: 1; font-size: 16px; }
 .propiedades .acciones .cruz:disabled { opacity: .3; }
 .propiedades .acciones .enlace { margin-left: 8px; }
+.ajustes > h1 { margin-bottom: 8px; }
+.ajustes .solapas { margin-bottom: 24px; }
+.ajustes .titulo h2 { font-size: 20px; line-height: 24px; margin: 0 0 8px; }
+.tuerca { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; color: var(--tenue); transition: transform var(--mov); }
+.tuerca:hover { background: var(--gris); color: var(--tinta); }
+.tuerca:active { transform: scale(.94); }
+.tuerca[aria-current] { background: var(--suave); color: var(--rojo); }
+.segmentos { display: flex; gap: 8px; }
+.segmentos a { padding: 0 16px; line-height: 32px; font-size: 14px; border-radius: 8px; background: var(--gris); color: var(--tinta); text-decoration: none; }
+.segmentos a:hover { background: var(--linea); }
+.segmentos a[aria-current] { background: var(--suave); color: var(--rojo); font-weight: 600; box-shadow: inset 0 0 0 1px var(--rojo); }
+.permisos { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin: 0 0 24px; }
+.permisos div { background: var(--gris); border-radius: 8px; padding: 16px; font-size: 14px; }
+.permisos dt { font-weight: 600; }
+.permisos dd { margin: 0; color: var(--tenue); }
+.suelto { border: 0; margin: 0; padding: 0; min-width: 0; }
+.suelto:disabled :is(.combo, .cruz, .paso button) { display: none; }
+.suelto:disabled :is(input, button):disabled { opacity: 1; cursor: default; }
 .solapas { display: flex; gap: 8px; border-bottom: 1px solid var(--linea); }
 .solapas a { color: var(--tenue); text-decoration: none; padding: 8px; }
 .solapas a:hover { color: var(--tinta); }
@@ -247,8 +267,11 @@ main:has(> .pantalla:not(.pedidos)) { max-width: none; padding: 16px 24px 48px; 
 .metricas .barra-mes { height: 16px; border-radius: 0 4px 4px 0; }
 .angosta { max-width: 640px; }
 .personas { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--linea); }
-.personas li { display: flex; gap: 8px 16px; flex-wrap: wrap; padding: 16px 8px; border-bottom: 1px solid var(--linea); }
-.personas b { min-width: 200px; }
+.personas li { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; padding: 16px 8px; border-bottom: 1px solid var(--linea); }
+.personas li > div { flex: 1 1 240px; }
+.personas .chip { margin-left: 8px; }
+.personas small { display: block; }
+.personas select { width: 176px; }
 .clave { font-size: 20px; line-height: 24px; padding: 16px; margin: 16px 0; background: var(--gris); border-radius: 8px; overflow-wrap: anywhere; user-select: all; }
 main > .esqueleto i:last-child { height: 240px; }
 

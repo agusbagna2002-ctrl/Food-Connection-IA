@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { agregarPersona } from "@/app/acciones";
+import { QUE_HACE, ROLES, type Rol } from "@/src/permisos";
 import { usePanel } from "./panel";
 
 export function BotonNuevaPersona() {
@@ -11,6 +12,7 @@ export function BotonNuevaPersona() {
 
 export function NuevaPersona() {
   const { avisar, cerrar, hacer } = usePanel();
+  const [rol, setRol] = useState<Rol>("data_entry");
   const [guardando, setGuardando] = useState(false);
   const [creada, setCreada] = useState<{ nombre: string; clave: string }>();
 
@@ -45,7 +47,11 @@ export function NuevaPersona() {
       >
         <label>Nombre *<input name="nombre" required autoFocus /></label>
         <label>Mail *<input name="email" type="email" required /></label>
-        <p className="tenue">La app le arma una contraseña para que se la pases. Si el mail ya estaba, se la cambia y la anterior deja de servir.</p>
+        <label>Permiso *
+          <select name="rol" value={rol} onChange={(e) => setRol(e.target.value as Rol)}>{Object.entries(ROLES).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
+          <small>{QUE_HACE[rol]}</small>
+        </label>
+        <p className="tenue">La app le arma una contraseña para que se la pases. Si el mail ya estaba, le cambia la contraseña y conserva el permiso que tenía.</p>
         <button disabled={guardando} aria-busy={guardando}>Crear contraseña</button>
       </form>
     </>

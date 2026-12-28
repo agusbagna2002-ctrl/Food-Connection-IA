@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
+import { SIN_PERMISO } from "@/src/permisos";
 import { FichaCliente } from "./ficha-cliente";
 import { FichaPedido } from "./ficha-pedido";
 import { FichaProducto, NuevoProducto } from "./ficha-producto";
@@ -67,7 +68,7 @@ export function PanelLateral() {
 }
 
 function Lateral({ q, sale }: { q: Pick<URLSearchParams, "get">; sale: boolean }) {
-  const { cerrar } = usePanel();
+  const { cerrar, puede } = usePanel();
   const marco = useRef<HTMLElement>(null);
   const [pedido, cliente, producto, propiedad, nuevo] = CLAVES.map((c) => q.get(c));
   const clave = pedido ? `p${pedido}` : cliente ? `c${cliente}` : producto ? `r${producto}` : propiedad ? `d${propiedad}` : nuevo ? `n${nuevo}` : "";
@@ -89,6 +90,7 @@ function Lateral({ q, sale }: { q: Pick<URLSearchParams, "get">; sale: boolean }
   else if (cliente) contenido = <FichaCliente key={clave} id={cliente} />;
   else if (producto) contenido = <FichaProducto key={clave} id={producto} />;
   else if (propiedad) contenido = <FichaPropiedad key={clave} id={propiedad} de={q.get("de")} />;
+  else if (nuevo && !puede("cargar")) contenido = <p className="nada">{SIN_PERMISO.cargar}</p>;
   else if (nuevo === "propiedad") contenido = <NuevaPropiedad key={clave} para={q.get("para")} />;
   else if (nuevo === "producto") contenido = <NuevoProducto key={clave} rubro={q.get("rubro")} />;
   else if (nuevo === "persona") contenido = <NuevaPersona key={clave} />;
