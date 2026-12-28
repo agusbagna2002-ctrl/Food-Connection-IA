@@ -9,7 +9,7 @@ import type { Consulta, FichaContacto, Hecho } from "@/src/panel";
 import { Dato } from "./dato";
 import { CON_VACIO } from "./ficha-pedido";
 import { dia, diaYHora, enWhatsApp, nombreDe, ORIGENES, pesos, telefonoLegible } from "./formato";
-import { FUENTES } from "./fuentes";
+import { FUENTES } from "@/src/fuentes";
 import { Historial } from "./historial";
 import { usePanel } from "./panel";
 import { DatosPropios } from "./propiedades";

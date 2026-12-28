@@ -6,7 +6,7 @@ export type Quien = { autor: string; origen: Origen };
 /** Por dónde entró a la app, dicho como origen del cambio. */
 const ENTRADAS = {
   manual: { autor: "Equipo", origen: "panel" }, planilla: { autor: "Planilla", origen: "planilla" },
-  whatsapp: { autor: "IA", origen: "ia" }, formulario: { autor: "Web", origen: "web" },
+  whatsapp: { autor: "IA", origen: "ia" }, formulario: { autor: "Formulario web", origen: "web" }, catalogo: { autor: "Catálogo", origen: "web" },
 } as const satisfies Record<string, Quien>;
 export const quienCarga = (entrada: keyof typeof ENTRADAS, autor?: string): Quien => ({ ...ENTRADAS[entrada], ...(autor && { autor }) });
 

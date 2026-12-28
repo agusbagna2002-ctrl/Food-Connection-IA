@@ -1,5 +1,6 @@
 import { cambiar, cargar, quienCarga } from "./cambios";
 import type { Linea } from "./cotizador";
+import { type Anuncio, fuenteDe, notaDeAnuncio } from "./fuentes";
 import type { Valores } from "./propiedades";
 
 export type Consulta = <T = Record<string, unknown>>(sql: string, valores?: unknown[]) => Promise<{ rows: T[] }>;
@@ -10,7 +11,7 @@ export type Contacto = {
   pausado: boolean; derivado_a: string | null;
   cargados: string[]; // lo que ya está en la ficha, para que la IA no lo pida de nuevo
 };
-export type Entrante = { waId: string; telefono?: string; bsuid?: string; nombre?: string; texto: string };
+export type Entrante = { waId: string; telefono?: string; bsuid?: string; nombre?: string; texto: string; anuncio?: Anuncio };
 
 const CAMPOS = "id::text, telefono, bsuid, coalesce(nullif(concat_ws(' ', nombre, apellido), ''), nombre_whatsapp) as nombre, coalesce(pausado_hasta > now(), false) as pausado, derivado_a, " +
   "array_remove(array[case when nombre <> '' then 'nombre' end, case when email <> '' then 'mail' end, case when empresa <> '' then 'empresa' end], null) as cargados";
@@ -43,7 +44,17 @@ export async function guardarEntrante(db: Base, m: Entrante): Promise<string | u
   const { rows } = await db.query(
     "insert into mensajes (contacto_id, wa_id, rol, texto, pendiente) values ($1, $2, 'cliente', $3, true) on conflict (wa_id) do nothing returning id",
     [contacto, m.waId, m.texto]);
-  return rows.length ? contacto : undefined;
+  if (!rows.length) return undefined;
+  if (m.anuncio) {
+    await db.query("insert into actividad (contacto_id, tipo, autor, texto) values ($1, 'nota', 'WhatsApp', $2)", [contacto, notaDeAnuncio(m.anuncio)]);
+  }
+  const fuente = fuenteDe(m.texto, m.anuncio);
+  if (fuente) {
+    // Solo cuenta el primer mensaje de alguien nuevo: quien ya estaba en la base pudo llegar por otro lado. Nunca pisa lo cargado.
+    await cambiar(db, "contactos",
+      "id = $1 and fuente is null and origen = 'whatsapp' and (select count(*) from mensajes where contacto_id = $1) = 1", "fuente = $2", [contacto, fuente], WHATSAPP);
+  }
+  return contacto;
 }
 
 export const tomarTurno = async (db: Base, id: string): Promise<boolean> =>
@@ -74,7 +85,7 @@ export const respuestasDelDia = async (db: Base, id: string): Promise<number> =>
     "select count(*)::int as n from mensajes where contacto_id = $1 and rol = 'ia' and creado > now() - interval '1 day'", [id])).rows[0]!.n;
 
 export type NuevaConsulta = {
-  contacto: string; categoria: string; responsable: string; resumen: string; origen: "manual" | "whatsapp" | "formulario";
+  contacto: string; categoria: string; responsable: string; resumen: string; origen: "manual" | "whatsapp" | "formulario" | "catalogo";
   fecha_evento?: string | null; personas?: number | null; total?: number | null; pedido?: Pedido;
   tipo?: Tipo | null; entrega?: Entrega | null; horario?: string | null; direccion?: string | null; costo_envio?: number | null;
   /** Un pedido web ya viene completo: entra aparte aunque el cliente tenga otro abierto. */
@@ -129,13 +140,13 @@ export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string>
 }
 
 /** Completa la ficha con lo que dijo el cliente, sin pisar lo que ya está cargado. */
-export const completarDatos = (db: Base, id: string, d: { nombre?: string; apellido?: string; email?: string; empresa?: string }) =>
+export const completarDatos = (db: Base, id: string, d: { nombre?: string; apellido?: string; email?: string; empresa?: string; origen?: string }) =>
   cambiar(db, "contactos", "id = $1",
-    `nombre = coalesce(nombre, $2), empresa = coalesce(empresa, $4),
+    `nombre = coalesce(nombre, $2), empresa = coalesce(empresa, $4), fuente = coalesce(fuente, $6),
        -- si el nombre cargado ya trae el apellido, no se repite
        apellido = coalesce(apellido, case when strpos(lower(coalesce(nombre, '')), lower($5::text)) = 0 then $5 end),
        email = coalesce(email, case when not exists (select 1 from contactos where email = lower($3)) then lower($3) end)`,
-    [id, d.nombre?.trim() || null, d.email?.trim() || null, d.empresa?.trim() || null, d.apellido?.trim() || null], quienCarga("whatsapp"));
+    [id, d.nombre?.trim() || null, d.email?.trim() || null, d.empresa?.trim() || null, d.apellido?.trim() || null, d.origen ?? null], quienCarga("whatsapp"));
 
 /** Último presupuesto que la IA le pasó en las últimas 24 horas. */
 export const ultimoPresupuesto = async (db: Base, contacto: string): Promise<Pedido | undefined> =>

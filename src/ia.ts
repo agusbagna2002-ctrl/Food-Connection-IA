@@ -7,12 +7,13 @@ import { montos } from "./controles";
 import { cotizar, type Linea, type MedioPago } from "./cotizador";
 import { CATEGORIAS, type Categoria } from "./derivacion";
 import type { Base, Entrega } from "./base";
+import { FUENTES } from "./fuentes";
 import { INSTRUCCIONES } from "./prompt";
 
 export type Turno = {
   texto: string;
   derivar?: { categoria: Categoria; resumen: string; fecha_evento?: string; personas?: number; entrega?: Entrega; horario?: string; direccion?: string };
-  datos: { nombre?: string; apellido?: string; email?: string; empresa?: string };
+  datos: { nombre?: string; apellido?: string; email?: string; empresa?: string; origen?: string };
   presupuesto?: { medio: MedioPago; lineas: Linea[]; total: number };
   montosPermitidos: Set<number>;
 };
@@ -85,6 +86,7 @@ export async function responder(
       apellido: z.string().max(120).optional(),
       email: z.email().max(200).optional(),
       empresa: z.string().max(120).optional(),
+      origen: z.enum(FUENTES).optional().describe("Cómo conoció a Food Connection. Solo si lo dijo o si mandó un enlace que lo muestra."),
     }),
     run: (datos) => {
       Object.assign(turno.datos, datos);

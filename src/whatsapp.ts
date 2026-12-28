@@ -19,6 +19,8 @@ const Mensaje = z.object({
   button: z.object({ text: z.string() }).optional(),
   image: z.object({ caption: z.string().optional() }).optional(),
   document: z.object({ caption: z.string().optional() }).optional(),
+  // Solo viene en el primer mensaje de quien tocó un anuncio. Si trae algo raro se ignora, para no perder el mensaje.
+  referral: z.object({ source_url: z.string().optional(), headline: z.string().optional(), body: z.string().optional() }).optional().catch(undefined),
 });
 const Aviso = z.object({
   entry: z.array(z.object({
@@ -61,7 +63,7 @@ export function leerMensajes(json: unknown, numeroPropio: string): Entrante[] {
       const ficha = value.contacts?.find((c) => (m.from && c.wa_id === m.from) || (m.from_user_id && c.user_id === m.from_user_id));
       salida.push({
         waId: m.id, texto: texto.slice(0, 4000), telefono: m.from,
-        bsuid: m.from_user_id ?? ficha?.user_id, nombre: ficha?.profile?.name,
+        bsuid: m.from_user_id ?? ficha?.user_id, nombre: ficha?.profile?.name, anuncio: m.referral,
       });
     }
   }

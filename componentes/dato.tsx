@@ -7,7 +7,7 @@ import { usePanel } from "./panel";
 type Props = {
   etiqueta: string; valor: string | number | null; guardar(valor: string): Promise<Respuesta>;
   tipo?: "texto" | "largo" | "fecha" | "numero" | "decimal" | "tel" | "email"; opciones?: Record<string, string>; vacio?: string;
-  obligatorio?: boolean; sugerencias?: string[];
+  obligatorio?: boolean; sugerencias?: readonly string[];
   /** Se puede elegir más de una de las opciones. El valor las lleva separadas por comas. */
   multiple?: boolean;
 };

@@ -38,7 +38,7 @@ export function FiltrosTablero({ periodo }: { periodo?: Periodo & { clave: Clave
   const { actual, cargando, ir } = useDireccion();
   const opciones = {
     categoria: ["Todos los tipos de pedido", tiposDePedido(actual.get("categoria") ?? undefined)],
-    origen: ["Todas las entradas", { whatsapp: ORIGENES.whatsapp!, formulario: ORIGENES.formulario!, manual: ORIGENES.manual! }],
+    origen: ["Todas las entradas", { whatsapp: ORIGENES.whatsapp!, catalogo: ORIGENES.catalogo!, formulario: ORIGENES.formulario!, manual: ORIGENES.manual! }],
     responsable: ["Todos los responsables", NOMBRES],
     tipo: ["Particulares y empresas", TIPOS],
   } as const satisfies Record<(typeof FILTROS)[number], readonly [string, Record<string, string>]>;

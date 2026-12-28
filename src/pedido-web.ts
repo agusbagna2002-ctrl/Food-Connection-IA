@@ -27,7 +27,7 @@ export async function recibirPedidoWeb(datos: unknown, s: Pick<Servicios, "db"> 
   const telefono = normalizarTelefono(d.telefono);
   if (!telefono) return { ok: false, error: "Revisá el teléfono. Escribilo con código de área, por ejemplo 11 1234-5678." };
   const { rows } = await s.db.query<{ n: number }>(
-    "select count(*)::int as n from consultas where origen = 'formulario' and creado > now() - interval '1 hour'");
+    "select count(*)::int as n from consultas where origen = 'catalogo' and creado > now() - interval '1 hour'");
   if (rows[0]!.n >= TOPE_POR_HORA) return { ok: false, error: "No pudimos tomar el pedido ahora. Escribinos por WhatsApp." };
 
   const productos = await leerCatalogo(s.db);
@@ -41,9 +41,9 @@ export async function recibirPedidoWeb(datos: unknown, s: Pick<Servicios, "db"> 
   }
   const resumen = [nombres.join(", "), `Paga en ${d.medio_pago}`, d.comentarios]
     .filter(Boolean).join(". ");
-  const contacto = await guardarContacto(s.db, { nombre: d.nombre, telefono, email: d.email || undefined }, "formulario");
+  const contacto = await guardarContacto(s.db, { nombre: d.nombre, telefono, email: d.email || undefined }, "catalogo");
   const consulta = await crearConsulta(s.db, {
-    contacto: contacto.id, categoria: "pedido", responsable: "luca", resumen, origen: "formulario", fecha_evento: d.fecha || null,
+    contacto: contacto.id, categoria: "pedido", responsable: "luca", resumen, origen: "catalogo", fecha_evento: d.fecha || null,
     entrega: d.entrega, aparte: true,
     // Si algo no tiene precio, el pedido entra igual y una persona completa el total.
     pedido: cuenta.ok ? { medio_pago: d.medio_pago, detalle: cuenta.lineas, total: cuenta.total } : undefined,

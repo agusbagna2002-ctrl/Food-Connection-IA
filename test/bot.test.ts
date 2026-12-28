@@ -12,6 +12,7 @@ import { hoyEnArgentina, leerCatalogo } from "../src/catalogo";
 import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/contactos";
 import { categoriaDeAsunto, tiposDePedido } from "../src/derivacion";
 import { normalizarCuit, normalizarDni } from "../src/documentos";
+import { fuenteDe } from "../src/fuentes";
 import { recibirFormulario } from "../src/formulario";
 import {
   anotar, borrarConsulta, borrarRubro, crearRubro, renombrarRubro, rubros, todosLosProductos, buscarContactos, cambiarCliente, cambiarEstado, consultasDe, deshacerMovimiento, historia, tablero,
@@ -355,6 +356,48 @@ test("la IA guarda el mail y no lo vuelve a pedir", async () => {
 });
 
 const NUEVAS = ["apellido", "dni", "cuit", "fuente"];
+test("los enlaces del README se reconocen", async () => {
+  const enlaces = [...(await readFile("README.md", "utf8")).matchAll(/^\| ([^|]+) \| `https:\/\/wa\.me\/NUMERO\?text=([^`]+)` \|$/gm)];
+  expect(enlaces.map(([, donde, t]) => [donde, fuenteDe(decodeURIComponent(t!))])).toEqual(
+    [["Página web", "Página web"], ["Catálogo (es el que ya usa su botón)", "Catálogo online"], ["Instagram", "Instagram"], ["Facebook", "Facebook"], ["Google", "Google"]]);
+  for (const t of ["hola quiero hacer una consulta sobre el catering", "Hola! Acabo de enviar un presupuesto desde la web de Food Connection"]) expect(fuenteDe(t)).toBe("Catálogo online");
+  expect(fuenteDe("Hola! | Quisiera consultar el precio de las PROMOS FAMILIARES | Muchas Gracias")).toBe("Página web");
+  for (const t of ["Hola, precio?", "hacen catering?", "¿tienen instagram?", "vi la página"]) expect(fuenteDe(t)).toBeUndefined();
+});
+
+test("WhatsApp: el origen sale del anuncio, del botón o de lo que cuenta el cliente", async () => {
+  const fuente = async () => (await filas("contactos"))[0].fuente;
+  const limpiar = () => db.query("delete from contactos");
+  guion = [texto("¡Hola!"), texto("¡Hola!")];
+  const deAnuncio = { ...msj("quiero info"), referral: { source_url: "https://fb.me/abc", source_id: "1", source_type: "ad", headline: "Promo Navidad", ctwa_clid: "x" } };
+  await llega([deAnuncio]);
+  await llega([deAnuncio]); // repetido por Meta
+  expect(await fuente()).toBe("Anuncio de Facebook o Instagram");
+  expect((await filas("actividad")).map((a) => a.texto)).toEqual(['Escribió desde un anuncio: "Promo Navidad"\nhttps://fb.me/abc']);
+  await llega([msj("¡Hola! Vengo del catálogo de Food Connection.")]); // ya tenía origen
+  expect(await fuente()).toBe("Anuncio de Facebook o Instagram");
+
+  await limpiar();
+  guion = [texto("¡Hola!")];
+  await llega([{ ...msj("Hola"), referral: { source_url: 5 } }]); // algo raro no frena el mensaje
+  expect(enviados).not.toHaveLength(0);
+  expect(await fuente()).toBeNull();
+
+  await limpiar();
+  guion = [texto("¡Hola!"), usar("guardar_datos", { origen: "Recomendación" }), texto("¡Qué bueno!")];
+  await llega([msj("Hola")]);
+  expect(await fuente()).toBeNull();
+  await llega([msj("me los recomendó una amiga")]);
+  expect(await fuente()).toBe("Recomendación");
+
+  // Quien ya estaba en la base pudo llegar por otro lado: no se supone.
+  await limpiar();
+  await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual");
+  guion = [texto("¡Hola!")];
+  await llega([msj("¡Hola! Vengo de Instagram.")]);
+  expect(await fuente()).toBeNull();
+});
+
 test("una base en uso se pone al día sin perder nada", async () => {
   // Como estaba antes: sin las columnas ni la tabla nuevas.
   await db.query("drop table propiedades, cambios, actividad");
@@ -367,6 +410,10 @@ test("una base en uso se pone al día sin perder nada", async () => {
   await db.query("insert into contactos (nombre, email, origen) values ('Vieja', 'vieja@x.com', 'manual')");
   await db.query("insert into consultas (contacto_id, categoria, responsable, resumen, total, origen, estado, confirmado_por, confirmado_en) select id, 'pedido', 'luca', 'Algo', 1520, 'manual', 'confirmada', 'Agus', now() from contactos");
   const [contactos, consultas, productos] = [await filas("contactos"), await filas("consultas"), await filas("productos")];
+  for (const t of ["contactos", "consultas"]) {
+    await db.query(`alter table ${t} drop constraint ${t}_origen_check`);
+    await db.query(`alter table ${t} add constraint ${t}_origen_check check (origen in ('manual', 'planilla', 'whatsapp', 'formulario'))`);
+  }
   await Promise.all([actualizarTablas(db), actualizarTablas(db)]);
   expect(await filas("contactos")).toEqual(contactos.map((c) => ({ ...c, tipo: null, propiedades: {}, ...Object.fromEntries(NUEVAS.map((x) => [x, null])) })));
   expect(await filas("consultas")).toEqual(consultas.map((c) => ({ ...c, tipo: null, propiedades: {} })));
@@ -531,7 +578,7 @@ test("historial: lo que hacen la IA, la web y la planilla dice de dónde vino", 
   await guardarContacto(db, { nombre: "Ana", telefono: "5491112345678" }, "planilla", "Agus");
   await completarDatos(db, contacto, { email: "ANA@x.com" });
   expect(await cambiosEn("cliente", contacto)).toEqual([
-    ["email", null, "ana@x.com", "IA", "ia"], ["nombre", null, "Ana", "Agus", "planilla"], ["alta", null, null, "Web", "web"],
+    ["email", null, "ana@x.com", "IA", "ia"], ["nombre", null, "Ana", "Agus", "planilla"], ["alta", null, null, "Formulario web", "web"],
   ]);
   const c = { contacto, responsable: "luca", origen: "whatsapp" } as const;
   const id = await crearConsulta(db, { ...c, categoria: "pedido", resumen: "x", total: 1000 });

@@ -62,9 +62,9 @@ export async function recibirPedidoCatalogo(
     d.notes && `Comentarios: ${d.notes}`,
   ].filter(Boolean).join("\n");
 
-  const contacto = await guardarContacto(s.db, { nombre: d.client_name, telefono, email }, "formulario");
+  const contacto = await guardarContacto(s.db, { nombre: d.client_name, telefono, email }, "catalogo");
   const consulta = await crearConsulta(s.db, {
-    contacto: contacto.id, categoria: "pedido", responsable: "luca", resumen, origen: "formulario", aparte: true,
+    contacto: contacto.id, categoria: "pedido", responsable: "luca", resumen, origen: "catalogo", aparte: true,
     fecha_evento: fecha, personas, entrega: d.delivery_type, horario: d.delivery_schedule, direccion: d.delivery_address,
     costo_envio: d.delivery_type === "envio" && d.delivery_cost ? Math.round(d.delivery_cost) : null,
     pedido: cuenta?.ok ? { medio_pago: medio, detalle: cuenta.lineas, total: cuenta.total } : undefined,

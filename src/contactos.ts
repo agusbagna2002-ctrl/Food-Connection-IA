@@ -15,7 +15,7 @@ export type DatosContacto = {
  * Nunca pisa un dato ya cargado.
  */
 export async function guardarContacto(
-  db: Base, d: DatosContacto, origen: "manual" | "planilla" | "formulario", autor?: string,
+  db: Base, d: DatosContacto, origen: "manual" | "planilla" | "formulario" | "catalogo", autor?: string,
 ): Promise<{ id: string; nuevo: boolean }> {
   const quien = quienCarga(origen, autor);
   const v = [d.nombre ?? null, d.telefono ?? null, d.email?.toLowerCase() ?? null, d.empresa ?? null, d.notas ?? null, d.id_externo ?? null, d.tipo ?? null,

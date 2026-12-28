@@ -62,7 +62,8 @@ export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consult
         <select aria-label="Quién lo creó" value={origen} onChange={(e) => setOrigen(e.target.value)}>
           <option value="">Creados por cualquiera</option>
           <option value="whatsapp">Creados por la IA</option>
-          <option value="formulario">Entraron por la web</option>
+          <option value="catalogo">Entraron por el catálogo</option>
+          <option value="formulario">Entraron por el formulario web</option>
           <option value="manual">Cargados a mano</option>
         </select>
         <select aria-label="Responsable" value={de} onChange={(e) => setDe(e.target.value)}>

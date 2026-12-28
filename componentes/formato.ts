@@ -16,7 +16,7 @@ export const diaYHora = (d: Date | string) =>
   new Date(d).toLocaleString("es-AR", { timeZone: zona, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 export const entregaLegible = (c: { entrega: string | null; horario: string | null; direccion: string | null }) =>
   [c.entrega === "envio" ? "Envío" : c.entrega === "retiro" ? "Retira en San Telmo" : null, c.horario, c.direccion].filter(Boolean).join(" · ");
-export const ORIGENES: Record<string, string> = { manual: "Cargado a mano", planilla: "Planilla", whatsapp: "WhatsApp", formulario: "Web" };
+export const ORIGENES: Record<string, string> = { manual: "Cargado a mano", planilla: "Planilla", whatsapp: "WhatsApp", catalogo: "Catálogo", formulario: "Formulario web" };
 export const TIPOS: Record<string, string> = { particular: "Particular", empresa: "Empresa" };
 export { telefonoLegible };
 export { plano } from "@/src/texto";

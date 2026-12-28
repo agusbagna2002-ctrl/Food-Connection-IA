@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { asociarCliente, crearContacto } from "@/app/acciones";
 import { TIPOS } from "./formato";
-import { FUENTES } from "./fuentes";
+import { FUENTES } from "@/src/fuentes";
 import { usePanel } from "./panel";
 import { CamposPropios, propiasDe } from "./propiedades";
 import { Elegir } from "./productos-pedido";

@@ -108,7 +108,7 @@ export const diferencia = (p: Pedido) => (p.total !== null && p.detalle?.length 
 
 // ---------- Ventas
 
-const ENTRADAS: Record<string, string> = { whatsapp: "WhatsApp", formulario: "Web", manual: "Cargado a mano" };
+const ENTRADAS: Record<string, string> = { whatsapp: "WhatsApp", catalogo: "Catálogo", formulario: "Formulario web", manual: "Cargado a mano" };
 const TIPOS: Record<string, string> = { particular: "Particular", empresa: "Empresa", [SIN_DEFINIR]: "Sin definir" };
 export const PRINCIPALES = 10;
 

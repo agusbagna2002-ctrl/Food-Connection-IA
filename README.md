@@ -42,6 +42,20 @@ Las ramas `claude/**` no generan vista previa (`vercel.json`), porque las vistas
 
 Para probar a la IA sin WhatsApp: `npm run chat` (necesita `ANTHROPIC_API_KEY` y `TELEFONO_ADMINISTRACION`).
 
+## Saber de dónde viene cada chat
+
+La app carga sola el "Origen del contacto" de quien escribe por primera vez. WhatsApp solo informa el origen de los **anuncios** de Facebook e Instagram que abren un chat. De un botón o un enlace común no avisa nada: se reconoce por el texto que deja escrito. Por eso cada lugar lleva su enlace, con el número de la IA en lugar de `NUMERO` (formato `54911...`):
+
+| Dónde | Enlace |
+|---|---|
+| Página web | `https://wa.me/NUMERO?text=%C2%A1Hola%21%20Vengo%20de%20la%20p%C3%A1gina%20web%20de%20Food%20Connection.` |
+| Catálogo (es el que ya usa su botón) | `https://wa.me/NUMERO?text=Hola%21%20Quer%C3%ADa%20hacer%20una%20consulta%20sobre%20el%20catering.` |
+| Instagram | `https://wa.me/NUMERO?text=%C2%A1Hola%21%20Vengo%20de%20Instagram.` |
+| Facebook | `https://wa.me/NUMERO?text=%C2%A1Hola%21%20Vengo%20de%20Facebook.` |
+| Google | `https://wa.me/NUMERO?text=%C2%A1Hola%21%20Vengo%20de%20Google.` |
+
+Después de "Vengo de..." se puede sumar cualquier texto. Los que se reconocen están en `src/fuentes.ts`. Si el cliente borra el texto y no cuenta cómo llegó, el origen queda vacío. Nunca se pisa uno ya cargado.
+
 ## Conectar el formulario de la WordPress
 
 La WordPress manda cada consulta a `/api/formulario` con la clave de `FORMULARIO_CLAVE`. Con WPForms alcanza con este código, en un plugin de fragmentos. Los nombres de la izquierda tienen que coincidir con los títulos de los campos del formulario:
