@@ -10,7 +10,7 @@ import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/co
 import { categoriaDeAsunto } from "../src/derivacion";
 import { recibirFormulario } from "../src/formulario";
 import { cambiarEstado, masVendidos, tablero, ventasPorMes } from "../src/panel";
-import { recibirPedidoWeb } from "../src/pedido-web";
+import { recibirPedidoExterno, recibirPedidoWeb } from "../src/pedido-web";
 import { normalizarTelefono } from "../src/telefono";
 import { cerrarSesion, crearUsuario, ingresar, usuarioDeSesion } from "../src/usuarios";
 import { leerEntorno, leerNegocio } from "../src/config";
@@ -262,6 +262,18 @@ test("pedido desde la página web: el total lo pone el servidor", async () => {
   expect(await recibirPedidoWeb({ ...pedido, items: [{ id: "pinchos-pollo", cantidad: 5 }] }, { db })).toMatchObject({ ok: false });
   expect(await recibirPedidoWeb({ ...pedido, telefono: "11 1234-5679", items: [{ id: "svc-catering", cantidad: 1 }] }, { db })).toEqual({ ok: true, total: null });
   expect(await tablero(db)).toHaveLength(2);
+});
+
+test("pedido desde el catálogo", async () => {
+  const mandar = (datos: object, clave = "k") => recibirPedidoExterno(
+    new Request("https://x", { method: "POST", headers: { authorization: `Bearer ${clave}` }, body: JSON.stringify(datos) }), "k", { db });
+  const pedido = { nombre: "Ana", telefono: "11 1234-5678", entrega: "retiro", medio_pago: "transferencia", items: [{ id: "pinchos-pollo", cantidad: 20 }] };
+  expect((await mandar(pedido, "otra")).status).toBe(401);
+  expect((await mandar({ ...pedido, items: [] })).status).toBe(422);
+  expect(await tablero(db)).toHaveLength(0);
+  const r = await mandar(pedido);
+  expect([r.status, await r.json()]).toEqual([200, { ok: true, total: 42000 }]);
+  expect((await tablero(db))[0]).toMatchObject({ categoria: "pedido", responsable: "luca", estado: "nueva" });
 });
 
 test("usuarios: entra, sale y se bloquea", async () => {

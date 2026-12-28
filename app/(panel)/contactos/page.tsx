@@ -34,7 +34,7 @@ export default async function Contactos({ searchParams }: { searchParams: Promis
           <tbody>
             {filas.slice(0, POR_PAGINA).map((c) => (
               <tr key={c.id}>
-                <td><Link href={`/contactos/${c.id}`}>{c.nombre}</Link></td><td>{telefonoLegible(c.telefono)}</td><td>{c.email}</td><td>{c.empresa}</td>
+                <td><Link href={`/contactos/${c.id}`}>{c.nombre}</Link></td><td className="tel">{telefonoLegible(c.telefono)}</td><td>{c.email}</td><td>{c.empresa}</td>
                 <td>{ORIGENES[c.origen]}</td><td>{c.consultas}</td><td>{c.comprado ? pesos(c.comprado) : ""}</td>
               </tr>
             ))}

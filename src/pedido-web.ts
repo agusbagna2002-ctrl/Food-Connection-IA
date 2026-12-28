@@ -5,19 +5,27 @@ import { leerCatalogo } from "./catalogo";
 import { guardarContacto } from "./contactos";
 import { cotizar } from "./cotizador";
 import { destino } from "./derivacion";
+import { claveValida } from "./formulario";
 import { normalizarTelefono } from "./telefono";
 
 const PedidoWeb = z.object({
   nombre: z.string().trim().min(2).max(120),
   telefono: z.string().max(40),
-  email: z.union([z.literal(""), z.email().max(200)]),
-  fecha: z.union([z.literal(""), z.iso.date()]),
+  email: z.union([z.literal(""), z.email().max(200)]).default(""),
+  fecha: z.union([z.literal(""), z.iso.date()]).default(""),
   entrega: z.enum(["retiro", "envio"]),
-  comentarios: z.string().trim().max(1000),
+  comentarios: z.string().trim().max(1000).default(""),
   medio_pago: z.enum(["efectivo", "transferencia"]),
   items: z.array(z.object({ id: z.string().max(100), cantidad: z.number().int().positive().max(10_000) })).min(1).max(50),
 });
 export type ResultadoWeb = { ok: true; total: number | null } | { ok: false; error: string };
+
+/** Entrada para el catálogo web, de servidor a servidor, con la misma clave que el formulario. */
+export async function recibirPedidoExterno(pedido: Request, clave: string, s: Parameters<typeof recibirPedidoWeb>[1]): Promise<Response> {
+  if (!claveValida(pedido, clave)) return Response.json({ ok: false, error: "Clave inválida" }, { status: 401 });
+  const r = await recibirPedidoWeb(await pedido.json().catch(() => undefined), s);
+  return Response.json(r, { status: r.ok ? 200 : 422 });
+}
 
 const TOPE_POR_HORA = 60; // pedidos web en total: frena un robot sin molestar a nadie
 

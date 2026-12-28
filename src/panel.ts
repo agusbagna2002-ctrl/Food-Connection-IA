@@ -92,9 +92,9 @@ export const masVendidos = async (db: Base): Promise<Vendido[]> =>
      group by 1 order by 3 desc limit 10`)).rows;
 
 export type FilaProducto = {
-  id: string; nombre: string; incluye: string | null; personas: number | null; unidad: string | null; lote: number | null;
+  id: string; rubro: string; nombre: string; incluye: string | null; personas: number | null; unidad: string | null; lote: number | null;
   efectivo: number | null; transferencia: number | null; hasta: string | null; activo: boolean; orden: number;
 };
 export const todosLosProductos = async (db: Base): Promise<FilaProducto[]> =>
   (await db.query<FilaProducto>(
-    "select id, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo, orden from productos order by activo desc, orden, nombre")).rows;
+    "select id, rubro, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo, orden from productos order by activo desc, orden, nombre")).rows;

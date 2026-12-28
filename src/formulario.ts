@@ -13,12 +13,16 @@ const Envio = z.object({
 
 const huella = (t: string) => createHash("sha256").update(t).digest();
 
+export function claveValida(pedido: Request, clave: string): boolean {
+  const recibida = pedido.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+  return timingSafeEqual(huella(recibida), huella(clave));
+}
+
 /** Lo llama la WordPress, de servidor a servidor, con una clave compartida. */
 export async function recibirFormulario(
   pedido: Request, clave: string, s: Pick<Servicios, "db"> & { avisos?: Pick<Servicios, "negocio" | "whatsapp"> },
 ): Promise<Response> {
-  const recibida = pedido.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-  if (!timingSafeEqual(huella(recibida), huella(clave))) return Response.json({ error: "Clave inválida" }, { status: 401 });
+  if (!claveValida(pedido, clave)) return Response.json({ error: "Clave inválida" }, { status: 401 });
 
   const envio = Envio.safeParse(await pedido.json().catch(() => undefined));
   if (!envio.success) return Response.json({ error: "Datos inválidos" }, { status: 400 });

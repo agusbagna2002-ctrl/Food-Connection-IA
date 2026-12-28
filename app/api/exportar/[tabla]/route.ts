@@ -8,7 +8,7 @@ const TABLAS: Record<string, string> = {
   pedidos: `select q.id, q.contacto_id, coalesce(c.nombre, c.nombre_whatsapp) as contacto, c.telefono, q.categoria, q.responsable, q.estado, q.resumen,
     q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle::text as detalle, q.total, q.origen, q.confirmado_por, q.confirmado_en, q.creado
     from consultas q join contactos c on c.id = q.contacto_id order by q.id`,
-  productos: "select id, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo from productos order by orden, nombre",
+  productos: "select id, rubro, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo from productos order by orden, nombre",
 };
 
 export async function GET(_: Request, { params }: { params: Promise<{ tabla: string }> }) {

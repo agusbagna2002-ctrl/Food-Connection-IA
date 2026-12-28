@@ -11,7 +11,7 @@ export default async function Panel({ children }: { children: ReactNode }) {
   return (
     <>
       <header className="barra">
-        <Image src="/logo.png" alt="Food Connection" width={44} height={44} />
+        <Image src="/logo-negro.png" alt="Food Connection" width={45} height={60} />
         <Navegacion />
         <form action={salir}><span>{usuario.nombre}</span><button className="enlace">Salir</button></form>
       </header>

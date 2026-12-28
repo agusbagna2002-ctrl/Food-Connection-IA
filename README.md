@@ -7,7 +7,7 @@ Una sola app con cuatro partes:
 - **Productos:** de acá lee la IA. Un cambio de precio se usa en la respuesta siguiente.
 - **Ventas:** métricas de los pedidos confirmados.
 
-Además, `/pedir` es una página pública para armar un pedido.
+Los clientes piden desde el catálogo web o por WhatsApp; esta app recibe esos pedidos. Trae también una página propia para pedir (`/pedir`), que viene apagada y se prende con `PAGINA_PEDIDOS=si`.
 
 ## Ponerla en marcha
 
@@ -56,6 +56,26 @@ add_action( 'wpforms_process_complete', function ( $fields ) {
 ```
 
 La clave se define en `wp-config.php`: `define( 'FC_FORMULARIO_CLAVE', '...' );`
+
+## Conectar el catálogo
+
+Todavía no está conectado. El catálogo tiene que mandar cada pedido a `/api/pedidos`, desde el servidor para que la clave no quede a la vista en el navegador:
+
+```bash
+curl https://TU-DOMINIO/api/pedidos \
+  -H "Authorization: Bearer $FORMULARIO_CLAVE" -H "Content-Type: application/json" \
+  -d '{
+    "nombre": "Ana Ejemplo", "telefono": "11 1234-5678",
+    "entrega": "retiro", "medio_pago": "transferencia",
+    "items": [{ "id": "pinchos-pollo", "cantidad": 20 }]
+  }'
+```
+
+- `entrega` es `retiro` o `envio`, y `medio_pago` es `efectivo` o `transferencia`. `email`, `fecha` (AAAA-MM-DD) y `comentarios` son opcionales.
+- `id` es el mismo identificador de producto que usa el catálogo. `cantidad` va en unidades: 20 pinchos son una caja.
+- El total lo calcula esta app con sus precios. Si algo está mal, responde 422 con el motivo.
+
+El pedido entra en "Nueva", a nombre de Luca, y crea la ficha del cliente si no existía.
 
 ## Reglas que cumple el código, aunque la IA se equivoque
 

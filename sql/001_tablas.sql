@@ -71,6 +71,8 @@ create table if not exists productos (
   orden integer not null default 100
 );
 
+alter table productos add column if not exists rubro text not null default 'Otros';
+
 create table if not exists usuarios (
   id bigint generated always as identity primary key,
   email text not null unique,

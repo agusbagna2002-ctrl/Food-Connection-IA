@@ -9,7 +9,10 @@ function Campos({ p }: { p?: FilaProducto }) {
   return (
     <>
       <input type="hidden" name="id" value={p?.id ?? ""} />
-      <Campo etiqueta="Nombre" name="nombre" defaultValue={p?.nombre ?? ""} required />
+      <div className="fila">
+        <Campo etiqueta="Nombre" name="nombre" defaultValue={p?.nombre ?? ""} required />
+        <Campo etiqueta="Rubro" name="rubro" list="rubros" defaultValue={p?.rubro ?? ""} ayuda="Agrupa la página de pedidos" />
+      </div>
       <label>Qué incluye o de qué se trata<textarea name="incluye" rows={3} defaultValue={p?.incluye ?? ""} /></label>
       <div className="fila">
         <Campo etiqueta="Precio en efectivo ($)" name="efectivo" inputMode="numeric" defaultValue={p?.efectivo ?? ""} ayuda="Ya con el descuento" />
@@ -29,12 +32,14 @@ function Campos({ p }: { p?: FilaProducto }) {
 export default async function Productos() {
   await exigirUsuario();
   const productos = await todosLosProductos(base());
+  const rubros = [...new Set(productos.map((p) => p.rubro))];
   const hoy = hoyEnArgentina();
   return (
     <>
       <div className="titulo"><div><h1>Productos</h1><p className="tenue">De acá saca la IA lo que ofrece y los precios.</p></div><div className="filtros"><a href="/api/exportar/productos">Descargar</a></div></div>
       <details className="caja producto"><summary><strong>Agregar producto</strong></summary><Formulario accion="guardarProducto" boton="Agregar"><Campos /></Formulario></details>
-      {productos.map((p) => {
+      <datalist id="rubros">{rubros.map((r) => <option key={r} value={r} />)}</datalist>
+      {rubros.map((rubro) => <section key={rubro}><h2 className="separador">{rubro}</h2>{productos.filter((p) => p.rubro === rubro).map((p) => {
         const vencido = p.hasta !== null && p.hasta < hoy;
         const sinPrecio = p.efectivo === null && p.transferencia === null;
         return (
@@ -48,7 +53,7 @@ export default async function Productos() {
             <Formulario accion="guardarProducto" boton="Guardar"><Campos p={p} /></Formulario>
           </details>
         );
-      })}
+      })}</section>)}
     </>
   );
 }

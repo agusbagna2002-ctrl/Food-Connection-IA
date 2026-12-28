@@ -156,20 +156,20 @@ export async function guardarProducto(_: Aviso, f: FormData): Promise<Aviso> {
   await exigirUsuario();
   const r = z.object({
     id: texto(100), nombre: z.string().trim().min(1, "Falta el nombre.").max(200), incluye: texto(2000), unidad: texto(100),
-    personas: entero, lote: entero, efectivo: entero, transferencia: entero, hasta: fecha,
+    personas: entero, lote: entero, efectivo: entero, transferencia: entero, hasta: fecha, rubro: texto(60),
   }).safeParse(Object.fromEntries(f));
   if (!r.success) return { error: primerError(r.error) };
   const d = r.data;
   const nada = (n: number | null) => n || null; // un precio o mínimo en 0 es "sin cargar"
-  const valores = [d.nombre, d.incluye, d.unidad, nada(d.personas), nada(d.lote), nada(d.efectivo), nada(d.transferencia), d.hasta, f.get("activo") === "on"];
+  const valores = [d.nombre, d.incluye, d.unidad, nada(d.personas), nada(d.lote), nada(d.efectivo), nada(d.transferencia), d.hasta, f.get("activo") === "on", d.rubro ?? "Otros"];
   if (d.id) {
     await base().query(
-      `update productos set nombre = $1, incluye = $2, unidad = $3, personas = $4, lote = $5, efectivo = $6, transferencia = $7, hasta = $8::date, activo = $9 where id = $10`,
+      `update productos set nombre = $1, incluye = $2, unidad = $3, personas = $4, lote = $5, efectivo = $6, transferencia = $7, hasta = $8::date, activo = $9, rubro = $10 where id = $11`,
       [...valores, d.id]);
   } else {
     const nuevoId = `${d.nombre.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}-${Date.now().toString(36)}`;
     await base().query(
-      `insert into productos (nombre, incluye, unidad, personas, lote, efectivo, transferencia, hasta, activo, id) values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10)`,
+      `insert into productos (nombre, incluye, unidad, personas, lote, efectivo, transferencia, hasta, activo, rubro, id) values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10, $11)`,
       [...valores, nuevoId]);
   }
   revalidatePath("/productos");
@@ -179,6 +179,7 @@ export async function guardarProducto(_: Aviso, f: FormData): Promise<Aviso> {
 // ---- Página pública de pedidos ----
 
 export async function enviarPedido(datos: unknown, trampa: string): Promise<ResultadoWeb> {
+  if (process.env.PAGINA_PEDIDOS !== "si") return { ok: false, error: "Esta página no está activa." };
   if (trampa) return { ok: true, total: null }; // campo invisible: solo lo completa un robot
   return recibirPedidoWeb(datos, { db: base(), avisos: avisos() });
 }
