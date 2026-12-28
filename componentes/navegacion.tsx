@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const PAGINAS = [["/", "Pedidos"], ["/contactos", "Clientes"], ["/productos", "Productos"], ["/ventas", "Ventas"]] as const;
+const PAGINAS = [["/", "Pedidos"], ["/contactos", "Clientes"], ["/productos", "Productos"], ["/ventas", "Ventas"], ["/equipo", "Equipo"]] as const;
 
 export function Navegacion() {
   const ruta = usePathname();

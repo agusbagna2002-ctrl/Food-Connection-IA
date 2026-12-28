@@ -1,9 +1,9 @@
 "use client";
 
 import { startTransition, useActionState, useTransition, type ReactNode } from "react";
-import { borrarContacto, crearContacto, editarConsulta, editarContacto, entrar, guardarProducto, importar, moverConsulta, nuevaConsulta, type Aviso } from "@/app/acciones";
+import { agregarPersona, borrarContacto, crearContacto, editarConsulta, editarContacto, entrar, guardarProducto, importar, moverConsulta, nuevaConsulta, preparar, type Aviso } from "@/app/acciones";
 
-const ACCIONES = { entrar, crearContacto, editarContacto, nuevaConsulta, editarConsulta, guardarProducto };
+const ACCIONES = { entrar, preparar, agregarPersona, crearContacto, editarContacto, nuevaConsulta, editarConsulta, guardarProducto };
 
 export function Formulario({ accion, boton, children }: { accion: keyof typeof ACCIONES; boton: string; children: ReactNode }) {
   const [aviso, enviar, enviando] = useActionState<Aviso, FormData>(ACCIONES[accion], undefined);

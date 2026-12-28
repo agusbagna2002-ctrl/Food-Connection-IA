@@ -16,6 +16,16 @@ export async function crearUsuario(db: Base, email: string, nombre: string, clav
   await db.query("delete from sesiones where usuario_id = $1", [rows[0]!.id]);
 }
 
+/** Devuelve una contraseña al azar. Si la persona ya estaba, se la cambia y le cierra las sesiones. */
+export async function agregarAlEquipo(db: Base, email: string, nombre: string): Promise<string> {
+  const clave = randomBytes(12).toString("base64url");
+  await crearUsuario(db, email, nombre, clave);
+  return clave;
+}
+
+export const equipo = async (db: Base): Promise<{ nombre: string; email: string }[]> =>
+  (await db.query<{ nombre: string; email: string }>("select nombre, email from usuarios order by nombre, id")).rows;
+
 /** Devuelve el valor para la cookie, o undefined si no puede entrar. */
 export async function ingresar(db: Base, email: string, clave: string): Promise<string | undefined> {
   const { rows } = await db.query<{ id: string; clave: string; bloqueado: boolean }>(

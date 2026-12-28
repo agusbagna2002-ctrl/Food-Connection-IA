@@ -6,10 +6,12 @@ export type Base = { query: Consulta };
 export type Contacto = {
   id: string; telefono: string | null; bsuid: string | null; nombre: string | null;
   pausado: boolean; derivado_a: string | null;
+  cargados: string[]; // lo que ya está en la ficha, para que la IA no lo pida de nuevo
 };
 export type Entrante = { waId: string; telefono?: string; bsuid?: string; nombre?: string; texto: string };
 
-const CAMPOS = "id::text, telefono, bsuid, coalesce(nombre, nombre_whatsapp) as nombre, coalesce(pausado_hasta > now(), false) as pausado, derivado_a";
+const CAMPOS = "id::text, telefono, bsuid, coalesce(nombre, nombre_whatsapp) as nombre, coalesce(pausado_hasta > now(), false) as pausado, derivado_a, " +
+  "array_remove(array[case when nombre <> '' then 'nombre' end, case when email <> '' then 'mail' end, case when empresa <> '' then 'empresa' end], null) as cargados";
 
 export const verContacto = async (db: Base, id: string): Promise<Contacto> =>
   (await db.query<Contacto>(`select ${CAMPOS} from contactos where id = $1`, [id])).rows[0]!;

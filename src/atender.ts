@@ -49,7 +49,7 @@ async function contestar(s: Servicios, contactoId: string, texto: string): Promi
 
   let turno;
   try {
-    turno = await responder(s.claude, s.db, s.negocio, await base.historial(s.db, contactoId));
+    turno = await responder(s.claude, s.db, s.negocio, await base.historial(s.db, contactoId), contacto.cargados);
   } catch (error) {
     console.error("Falló la IA", { contactoId, error });
     return derivar(s, contacto, "otro", texto, "Perdón, tuve un problema para responderte. Te paso con una persona del equipo.");

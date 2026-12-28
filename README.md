@@ -11,18 +11,19 @@ Los clientes piden desde el catálogo web o por WhatsApp; esta app recibe esos p
 
 ## Ponerla en marcha
 
-1. En Vercel, importar este repositorio y crear una base Postgres (Storage > Neon). Food Connection es un negocio, así que corresponde el plan Pro.
-2. Copiar `.env.example` como `.env`, completar `DATABASE_URL` y cargar las mismas variables en Vercel.
-3. Crear las tablas y el primer usuario:
-   ```bash
-   npm install
-   npm run db
-   npm run usuario -- mail@ejemplo.com "Nombre"
-   ```
-   El segundo comando muestra la contraseña una sola vez. Para cambiarla, se corre de nuevo.
-4. Para usarla en la compu: `npm run dev`.
+Todo se hace desde el navegador, sin terminal:
 
-`npm run db` se puede repetir: no borra nada ni pisa productos ya editados.
+1. En Vercel, importar este repositorio. Food Connection es un negocio, así que corresponde el plan Pro.
+2. En Storage, crear una base Neon y conectarla al proyecto. Vercel carga `DATABASE_URL` solo.
+3. En Settings > Environment Variables, agregar `CLAVE_INICIAL` con una frase inventada de 12 caracteres o más.
+4. En Deployments, abrir el menú del último y elegir Redeploy: las variables nuevas valen recién desde ahí.
+5. Abrir la app. Mientras no haya usuarios, lleva a `/preparar`, que pide la clave inicial, crea las tablas, carga el catálogo y crea el primer usuario.
+
+Con el primer usuario creado, `/preparar` deja de funcionar y `CLAVE_INICIAL` se puede borrar. Al resto del equipo se lo agrega desde el panel, en Equipo. Ahí también se le cambia la contraseña a quien la olvide.
+
+### En la compu
+
+Copiar `.env.example` como `.env`, completar `DATABASE_URL` y correr `npm install`, `npm run db` (crea las tablas; se puede repetir, no borra nada ni pisa productos ya editados) y `npm run dev`. `npm run usuario -- mail@ejemplo.com "Nombre"` crea un usuario o le cambia la contraseña.
 
 ## Conectar WhatsApp
 

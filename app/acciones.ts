@@ -12,7 +12,8 @@ import { recibirPedidoWeb, type ResultadoWeb } from "@/src/pedido-web";
 import { avisos, base } from "@/src/servicios";
 import { COOKIE, exigirUsuario, opcionesCookie } from "@/src/sesion";
 import { normalizarTelefono } from "@/src/telefono";
-import { cerrarSesion, ingresar } from "@/src/usuarios";
+import { preparar as prepararApp } from "@/src/preparacion";
+import { agregarAlEquipo, cerrarSesion, ingresar } from "@/src/usuarios";
 
 export type Aviso = { error?: string; ok?: string } | undefined;
 
@@ -30,8 +31,36 @@ const repetido = (e: unknown) => (e as { code?: string }).code === "23505";
 export async function entrar(_: Aviso, f: FormData): Promise<Aviso> {
   const token = await ingresar(base(), String(f.get("email") ?? "").trim(), String(f.get("clave") ?? "").slice(0, 200));
   if (!token) return { error: "El mail o la contraseña no coinciden. Después de varios intentos se bloquea 15 minutos." };
+  return iniciarSesion(token);
+}
+
+async function iniciarSesion(token: string): Promise<never> {
   (await cookies()).set(COOKIE, token, opcionesCookie);
   redirect("/");
+}
+
+const Persona = z.object({
+  nombre: z.string().trim().min(1, "Falta el nombre.").max(120), email: z.string().trim().max(200).pipe(z.email("Ese mail no parece válido.")),
+});
+
+/** Pública, pero solo sirve con la clave de Vercel y mientras no haya ningún usuario. */
+export async function preparar(_: Aviso, f: FormData): Promise<Aviso> {
+  const r = Persona.extend({ clave: z.string().min(10, "La contraseña necesita al menos 10 caracteres.").max(200), instalacion: z.string().max(200) })
+    .safeParse(Object.fromEntries(f));
+  if (!r.success) return { error: primerError(r.error) };
+  if (r.data.clave !== f.get("repetida")) return { error: "Las dos contraseñas no son iguales." };
+  const error = await prepararApp(r.data);
+  if (error) return { error };
+  return iniciarSesion((await ingresar(base(), r.data.email, r.data.clave))!);
+}
+
+export async function agregarPersona(_: Aviso, f: FormData): Promise<Aviso> {
+  await exigirUsuario();
+  const r = Persona.safeParse(Object.fromEntries(f));
+  if (!r.success) return { error: primerError(r.error) };
+  const clave = await agregarAlEquipo(base(), r.data.email, r.data.nombre);
+  revalidatePath("/equipo");
+  return { ok: `Listo. La contraseña de ${r.data.nombre} es ${clave} . Copiala ahora: no se vuelve a mostrar.` };
 }
 
 export async function salir() {

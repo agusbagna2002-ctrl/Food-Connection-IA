@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { Base } from "../src/base";
 import { hoyEnArgentina, leerCatalogo } from "../src/catalogo";
 import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/contactos";
@@ -11,9 +11,10 @@ import { categoriaDeAsunto } from "../src/derivacion";
 import { recibirFormulario } from "../src/formulario";
 import { cambiarEstado, masVendidos, tablero, ventasPorMes } from "../src/panel";
 import { recibirPedidoCatalogo } from "../src/pedido-catalogo";
+import { hayUsuarios, preparar } from "../src/preparacion";
 import { recibirPedidoWeb } from "../src/pedido-web";
 import { normalizarTelefono } from "../src/telefono";
-import { cerrarSesion, crearUsuario, ingresar, usuarioDeSesion } from "../src/usuarios";
+import { agregarAlEquipo, cerrarSesion, crearUsuario, equipo, ingresar, usuarioDeSesion } from "../src/usuarios";
 import { leerEntorno, leerNegocio } from "../src/config";
 import { mencionaAlergia, montos, pareceConfirmarPago } from "../src/controles";
 import { cotizar } from "../src/cotizador";
@@ -41,7 +42,8 @@ beforeEach(async () => {
   const todo = `drop table if exists contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
   if (pool) await pool.query(todo);
   else await (memoria ??= new PGlite()).exec(todo);
-  db = (pool ?? memoria) as unknown as Base;
+  // PGlite no acepta varias sentencias juntas en query, y Postgres sí.
+  db = (pool ?? { query: async (q: string, v?: unknown[]) => (v ? memoria!.query(q, v) : (await memoria!.exec(q)).at(-1) ?? { rows: [] }) }) as unknown as Base;
   enviados = []; pedidosAClaude = []; guion = [];
 });
 
@@ -304,6 +306,36 @@ test("usuarios: entra, sale y se bloquea", async () => {
   expect(await ingresar(db, "nadie@x.com", "una-clave-larga")).toBeUndefined();
   for (let i = 0; i < 8; i++) expect(await ingresar(db, "luca@x.com", "mal")).toBeUndefined();
   expect(await ingresar(db, "luca@x.com", "una-clave-larga")).toBeUndefined();
+});
+
+test("preparar: pide la clave de Vercel y se cierra con el primer usuario", async () => {
+  const datos = { nombre: "Ana", email: "ana@x.com", clave: "una-clave-larga", instalacion: "frase-de-prueba" };
+  await db.query("drop table usuarios cascade");
+  expect(await hayUsuarios(db)).toBe(false);
+  vi.stubEnv("DATABASE_URL", "x");
+  vi.stubEnv("CLAVE_INICIAL", "corta");
+  expect(await preparar({ ...datos, instalacion: "corta" }, db)).toContain("configurar");
+  vi.stubEnv("CLAVE_INICIAL", "frase-de-prueba");
+  expect(await preparar({ ...datos, instalacion: "otra-frase-mas" }, db)).toContain("no coincide");
+  expect(await hayUsuarios(db)).toBe(false);
+  expect(await preparar(datos, db)).toBeUndefined();
+  expect(await ingresar(db, "ana@x.com", "una-clave-larga")).toBeTruthy();
+  expect(await preparar({ ...datos, email: "otro@x.com" }, db)).toContain("ya tiene usuarios");
+  expect(await equipo(db)).toEqual([{ nombre: "Ana", email: "ana@x.com" }]);
+  const nueva = await agregarAlEquipo(db, "ana@x.com", "Ana");
+  expect(await ingresar(db, "ana@x.com", "una-clave-larga")).toBeUndefined();
+  expect(await ingresar(db, "ana@x.com", nueva)).toBeTruthy();
+  vi.unstubAllEnvs();
+});
+
+test("la IA guarda el mail y no lo vuelve a pedir", async () => {
+  const ficha = () => pedidosAClaude.filter((p) => p.system).at(-1).system[1].text;
+  guion = [usar("guardar_datos", { email: "ANA@x.com" }), texto("¡Gracias!"), texto("¿Para qué fecha?")];
+  await llega([msj("mi mail es ANA@x.com")]);
+  expect(ficha()).toContain("ya está cargado: nada");
+  expect((await filas("contactos"))[0].email).toBe("ana@x.com");
+  await llega([msj("quiero un pack")]);
+  expect(ficha()).toContain("ya está cargado: mail");
 });
 
 test("controles de texto", () => {

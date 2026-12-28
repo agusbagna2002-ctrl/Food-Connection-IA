@@ -1,7 +1,12 @@
 import Image from "next/image";
+import { redirect } from "next/navigation";
 import { Campo, Formulario } from "@/componentes/formularios";
+import { queFalta } from "@/src/preparacion";
 
-export default function Ingresar() {
+export const dynamic = "force-dynamic";
+
+export default async function Ingresar() {
+  if (await queFalta()) redirect("/preparar");
   return (
     <main className="ingreso">
       <div className="portada"><Image src="/logo-blanco.png" alt="Food Connection" width={150} height={200} priority /></div>

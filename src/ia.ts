@@ -19,6 +19,7 @@ export type Turno = {
 
 export async function responder(
   claude: Anthropic, db: Base, negocio: Negocio, charla: { rol: "cliente" | "ia"; texto: string }[],
+  cargados: string[] = [],
 ): Promise<Turno> {
   // Un monto vale si salió del catálogo o del cotizador, ahora o en una respuesta anterior ya controlada.
   const turno: Turno = {
@@ -98,7 +99,7 @@ export async function responder(
     output_config: { effort: "medium" },
     system: [
       { type: "text", text: INSTRUCCIONES, cache_control: { type: "ephemeral" } },
-      { type: "text", text: `Hoy es ${hoyEnArgentina()} (año-mes-día), hora de Buenos Aires.` },
+      { type: "text", text: `Hoy es ${hoyEnArgentina()} (año-mes-día), hora de Buenos Aires. En la ficha de este cliente ya está cargado: ${cargados.join(", ") || "nada"}.` },
     ],
     tools: [verCatalogo, calcular, derivar, guardarDatos],
     messages: charla.slice(desde).map((m) => ({ role: m.rol === "cliente" ? "user" as const : "assistant" as const, content: m.texto })),

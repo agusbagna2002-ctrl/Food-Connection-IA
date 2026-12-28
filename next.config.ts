@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 export default {
   poweredByHeader: false,
+  outputFileTracingIncludes: { "/preparar": ["./sql/*.sql"] }, // la preparación crea las tablas con estos archivos
   experimental: { serverActions: { bodySizeLimit: "4mb" } }, // planillas de contactos
   headers: async () => [{
     source: "/:path*",
