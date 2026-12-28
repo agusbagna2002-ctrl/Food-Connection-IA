@@ -130,7 +130,7 @@ test("frena una confirmación de pago", async () => {
   expect((await filas("consultas"))[0].categoria).toBe("comprobante_o_pago");
 });
 
-test("evento empresarial va a Administración, avisa y pausa a la IA", async () => {
+test("evento empresarial va a Jazmín, avisa y pausa a la IA", async () => {
   guion = [usar("derivar", { categoria: "evento_empresarial", resumen: "Desayuno\npara 50" }), texto("¡Genial! Te paso con el equipo.")];
   await llega([msj("desayuno para mi empresa, 50 personas")]);
   expect(enviados[0].text.body).toContain("wa.me/5491100000001");
@@ -139,10 +139,10 @@ test("evento empresarial va a Administración, avisa y pausa a la IA", async () 
   expect((await filas("consultas"))[0]).toMatchObject({ responsable: "administracion", aviso_enviado: true });
   await llega([msj("hola?")]);
   expect(pedidosAClaude).toHaveLength(2); // no volvió a llamar a la IA
-  expect(enviados[2].text.body).toContain("ya la tiene Administración");
+  expect(enviados[2].text.body).toContain("ya la tiene Jazmín");
 });
 
-test("sin número de Nico, los espacios van a Administración", async () => {
+test("sin número de Nico, los espacios van a Jazmín", async () => {
   guion = [usar("derivar", { categoria: "espacio_para_evento", resumen: "Rooftop" }), texto("Te paso.")];
   await llega([msj("alquilan el rooftop?")]);
   expect(enviados[0].text.body).toContain("wa.me/5491100000001");
