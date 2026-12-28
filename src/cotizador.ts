@@ -2,6 +2,9 @@ import type { Producto } from "./catalogo";
 
 export type MedioPago = "efectivo" | "transferencia";
 export type Linea = { id: string; nombre: string; cantidad: number; precio: number; subtotal: number };
+
+/** Cuántas unidades cubre el precio: 1, o el tamaño del lote. */
+export const loteDe = (l: Linea): number => (l.subtotal ? Math.max(1, Math.round((l.precio * l.cantidad) / l.subtotal)) : 1);
 export type Resultado = { ok: true; lineas: Linea[]; total: number } | { ok: false; motivo: string };
 
 // El total sale siempre de acá. La IA nunca hace la cuenta.

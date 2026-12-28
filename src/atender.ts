@@ -78,7 +78,7 @@ async function derivar(
   const { quien, telefono } = destino(categoria, s.negocio);
   await base.pausarIA(s.db, contacto.id, PAUSA_HORAS, categoria);
   const consulta = await base.crearConsulta(s.db, {
-    contacto: contacto.id, categoria, responsable: quien, resumen: resumen.slice(0, 1000), origen: "whatsapp",
+    contacto: contacto.id, categoria, tipo: categoria === "evento_empresarial" ? "empresa" : null, responsable: quien, resumen: resumen.slice(0, 1000), origen: "whatsapp",
     fecha_evento: evento.fecha_evento, personas: evento.personas,
     entrega: evento.entrega, horario: evento.horario, direccion: evento.direccion, pedido: await base.ultimoPresupuesto(s.db, contacto.id),
   });

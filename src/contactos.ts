@@ -1,10 +1,10 @@
 import Papa from "papaparse";
 import { z } from "zod";
-import type { Base } from "./base";
+import type { Base, Tipo } from "./base";
 import { normalizarTelefono } from "./telefono";
 
 export type DatosContacto = {
-  nombre?: string; telefono?: string; email?: string; empresa?: string; notas?: string; id_externo?: string;
+  nombre?: string; telefono?: string; email?: string; empresa?: string; notas?: string; id_externo?: string; tipo?: Tipo;
 };
 
 /**
@@ -14,13 +14,13 @@ export type DatosContacto = {
 export async function guardarContacto(
   db: Base, d: DatosContacto, origen: "manual" | "planilla" | "formulario",
 ): Promise<{ id: string; nuevo: boolean }> {
-  const v = [d.nombre ?? null, d.telefono ?? null, d.email?.toLowerCase() ?? null, d.empresa ?? null, d.notas ?? null, d.id_externo ?? null];
+  const v = [d.nombre ?? null, d.telefono ?? null, d.email?.toLowerCase() ?? null, d.empresa ?? null, d.notas ?? null, d.id_externo ?? null, d.tipo ?? null];
   const { rows } = await db.query<{ id: string }>(
-    `insert into contactos (nombre, telefono, email, empresa, notas, id_externo, origen)
-     values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing returning id::text`, [...v, origen]);
+    `insert into contactos (nombre, telefono, email, empresa, notas, id_externo, tipo, origen)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing returning id::text`, [...v, origen]);
   if (rows[0]) return { id: rows[0].id, nuevo: true };
   const existente = await db.query<{ id: string }>(
-    `update contactos c set nombre = coalesce(nombre, $1), empresa = coalesce(empresa, $4), notas = coalesce(notas, $5),
+    `update contactos c set nombre = coalesce(nombre, $1), empresa = coalesce(empresa, $4), notas = coalesce(notas, $5), tipo = coalesce(tipo, $7),
        telefono = coalesce(telefono, case when not exists (select 1 from contactos where telefono = $2) then $2 end),
        email = coalesce(email, case when not exists (select 1 from contactos where email = $3) then $3 end),
        id_externo = coalesce(id_externo, case when not exists (select 1 from contactos where id_externo = $6) then $6 end)
@@ -32,7 +32,8 @@ export async function guardarContacto(
 
 // ---- Planillas ----
 
-const COLUMNAS: Record<keyof DatosContacto, string[]> = {
+type CampoPlanilla = Exclude<keyof DatosContacto, "tipo">;
+const COLUMNAS: Record<CampoPlanilla, string[]> = {
   nombre: ["nombre", "nombre y apellido", "nombre completo", "cliente", "contacto", "name"],
   telefono: ["telefono", "celular", "whatsapp", "tel", "movil", "phone", "telefono/whatsapp"],
   email: ["email", "mail", "e-mail", "correo", "correo electronico"],
@@ -54,13 +55,13 @@ export function leerArchivo(bytes: Uint8Array): string {
 
 export async function importarContactos(db: Base, csv: string): Promise<Importacion> {
   const { data, meta } = Papa.parse<Record<string, string>>(csv, { header: true, skipEmptyLines: "greedy", transformHeader: plano });
-  const columna = (campo: keyof DatosContacto) => COLUMNAS[campo].find((c) => meta.fields?.includes(c));
+  const columna = (campo: CampoPlanilla) => COLUMNAS[campo].find((c) => meta.fields?.includes(c));
   if (!columna("telefono") && !columna("email")) {
     throw new Error("No encontré una columna de teléfono ni de mail. Revisá los títulos de la primera fila.");
   }
   const r: Importacion = { nuevos: 0, completados: 0, salteados: [] };
   for (const [i, fila] of data.entries()) {
-    const valor = (campo: keyof DatosContacto) => {
+    const valor = (campo: CampoPlanilla) => {
       const c = columna(campo);
       return (c && fila[c]?.trim().replace(/^'(?=[=+\-@])/, "")) || undefined;
     };

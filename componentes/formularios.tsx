@@ -1,9 +1,9 @@
 "use client";
 
-import { startTransition, useActionState, useTransition, type ReactNode } from "react";
-import { agregarPersona, borrarContacto, crearContacto, editarConsulta, editarContacto, entrar, guardarProducto, importar, moverConsulta, nuevaConsulta, preparar, type Aviso } from "@/app/acciones";
+import { startTransition, useActionState, type ReactNode } from "react";
+import { agregarPersona, entrar, guardarProducto, importar, preparar, type Aviso } from "@/app/acciones";
 
-const ACCIONES = { entrar, preparar, agregarPersona, crearContacto, editarContacto, nuevaConsulta, editarConsulta, guardarProducto };
+const ACCIONES = { entrar, preparar, agregarPersona, guardarProducto };
 
 export function Formulario({ accion, boton, children }: { accion: keyof typeof ACCIONES; boton: string; children: ReactNode }) {
   const [aviso, enviar, enviando] = useActionState<Aviso, FormData>(ACCIONES[accion], undefined);
@@ -27,33 +27,6 @@ export function Formulario({ accion, boton, children }: { accion: keyof typeof A
 
 export function Campo({ etiqueta, ayuda, ...input }: { etiqueta: string; ayuda?: string } & React.ComponentProps<"input">) {
   return <label>{etiqueta}<input {...input} />{ayuda && <small>{ayuda}</small>}</label>;
-}
-
-export function MoverEstado({ id, estado, opciones }: { id: string; estado: string; opciones: Record<string, string> }) {
-  const [moviendo, mover] = useTransition();
-  return (
-    <select
-      aria-label="Estado" value={estado} disabled={moviendo}
-      onChange={(e) => {
-        const datos = new FormData();
-        datos.set("id", id);
-        datos.set("estado", e.target.value);
-        mover(() => moverConsulta(datos));
-      }}
-    >
-      {Object.entries(opciones).map(([valor, nombre]) => <option key={valor} value={valor}>{nombre}</option>)}
-    </select>
-  );
-}
-
-export function BorrarContacto({ id }: { id: string }) {
-  return (
-    <details className="borrar">
-      <summary>Borrar contacto</summary>
-      <p>Se borran también sus mensajes y pedidos. No se puede deshacer.</p>
-      <form action={borrarContacto}><input type="hidden" name="id" value={id} /><button className="peligro">Sí, borrar todo</button></form>
-    </details>
-  );
 }
 
 export function Importar() {

@@ -1,4 +1,5 @@
 import { Campo, Formulario } from "@/componentes/formularios";
+import { FiltrarLista } from "@/componentes/filtrar-lista";
 import { dia, pesos } from "@/componentes/formato";
 import { hoyEnArgentina } from "@/src/catalogo";
 import { todosLosProductos, type FilaProducto } from "@/src/panel";
@@ -29,6 +30,22 @@ function Campos({ p }: { p?: FilaProducto }) {
   );
 }
 
+function Ficha({ p, hoy }: { p: FilaProducto; hoy: string }) {
+  const vencido = p.hasta !== null && p.hasta < hoy;
+  const sinPrecio = p.efectivo === null && p.transferencia === null;
+  return (
+    <details className="caja producto">
+      <summary>
+        <strong>{p.nombre}</strong>
+        {p.lote && <span className="tenue">Las {p.lote}</span>}
+        <span>{sinPrecio ? <em>Falta el precio</em> : <>{p.efectivo !== null && `${pesos(p.efectivo)} efectivo`}{p.efectivo !== null && p.transferencia !== null && " · "}{p.transferencia !== null && `${pesos(p.transferencia)} transferencia`}</>}</span>
+        {!p.activo ? <em>No se ofrece</em> : vencido ? <em>Vencido</em> : p.hasta && <span className="tenue">Hasta el {dia(p.hasta)}</span>}
+      </summary>
+      <Formulario accion="guardarProducto" boton="Guardar"><Campos p={p} /></Formulario>
+    </details>
+  );
+}
+
 export default async function Productos() {
   await exigirUsuario();
   const productos = await todosLosProductos(base());
@@ -39,21 +56,13 @@ export default async function Productos() {
       <div className="titulo"><div><h1>Productos</h1><p className="tenue">De acá saca la IA lo que ofrece y los precios.</p></div><div className="filtros"><a href="/api/exportar/productos">Descargar</a></div></div>
       <details className="caja producto"><summary><strong>Agregar producto</strong></summary><Formulario accion="guardarProducto" boton="Agregar"><Campos /></Formulario></details>
       <datalist id="rubros">{rubros.map((r) => <option key={r} value={r} />)}</datalist>
-      {rubros.map((rubro) => <section key={rubro}><h2 className="separador">{rubro}</h2>{productos.filter((p) => p.rubro === rubro).map((p) => {
-        const vencido = p.hasta !== null && p.hasta < hoy;
-        const sinPrecio = p.efectivo === null && p.transferencia === null;
-        return (
-          <details key={p.id} className="caja producto">
-            <summary>
-              <strong>{p.nombre}</strong>
-              {p.lote && <span className="tenue">Las {p.lote}</span>}
-              <span>{sinPrecio ? <em>Falta el precio</em> : <>{p.efectivo !== null && `${pesos(p.efectivo)} efectivo`}{p.efectivo !== null && p.transferencia !== null && " · "}{p.transferencia !== null && `${pesos(p.transferencia)} transferencia`}</>}</span>
-              {!p.activo ? <em>No se ofrece</em> : vencido ? <em>Vencido</em> : p.hasta && <span className="tenue">Hasta el {dia(p.hasta)}</span>}
-            </summary>
-            <Formulario accion="guardarProducto" boton="Guardar"><Campos p={p} /></Formulario>
-          </details>
-        );
-      })}</section>)}
+      <FiltrarLista
+        placeholder="Buscar producto"
+        grupos={rubros.map((rubro) => ({
+          titulo: rubro,
+          elementos: productos.filter((p) => p.rubro === rubro).map((p) => ({ clave: p.id, buscable: `${p.nombre} ${p.incluye ?? ""}`, vista: <Ficha p={p} hoy={hoy} /> })),
+        }))}
+      />
     </>
   );
 }

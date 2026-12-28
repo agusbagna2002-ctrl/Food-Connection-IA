@@ -1,8 +1,5 @@
-import { CamposContacto } from "@/componentes/campos-contacto";
-import { Formulario } from "@/componentes/formularios";
-import { exigirUsuario } from "@/src/sesion";
+import { redirect } from "next/navigation";
 
-export default async function Nuevo() {
-  await exigirUsuario();
-  return <div className="angosto"><h1>Cargar cliente</h1><section className="caja"><Formulario accion="crearContacto" boton="Guardar cliente"><CamposContacto /></Formulario></section></div>;
+export default function Nuevo() {
+  redirect("/contactos?nuevo=cliente");
 }

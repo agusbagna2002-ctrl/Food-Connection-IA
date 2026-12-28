@@ -4,12 +4,15 @@ import Anthropic from "@anthropic-ai/sdk";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { Base } from "../src/base";
+import { actualizarTablas } from "../src/actualizaciones";
+import { type Base, crearConsulta } from "../src/base";
 import { hoyEnArgentina, leerCatalogo } from "../src/catalogo";
 import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/contactos";
 import { categoriaDeAsunto } from "../src/derivacion";
 import { recibirFormulario } from "../src/formulario";
-import { cambiarEstado, masVendidos, tablero, ventasPorMes } from "../src/panel";
+import {
+  anotar, borrarConsulta, buscarContactos, cambiarCliente, cambiarEstado, consultasDe, deshacerMovimiento, historia, masVendidos, tablero, ventasPor, ventasPorMes,
+} from "../src/panel";
 import { recibirPedidoCatalogo } from "../src/pedido-catalogo";
 import { hayUsuarios, preparar } from "../src/preparacion";
 import { recibirPedidoWeb } from "../src/pedido-web";
@@ -39,11 +42,12 @@ let memoria: PGlite | undefined;
 
 beforeEach(async () => {
   const sql = (await readFile("sql/001_tablas.sql", "utf8")) + (await readFile("sql/002_catalogo_inicial.sql", "utf8"));
-  const todo = `drop table if exists contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
+  const todo = `drop table if exists actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
   if (pool) await pool.query(todo);
   else await (memoria ??= new PGlite()).exec(todo);
   // PGlite no acepta varias sentencias juntas en query, y Postgres sí.
   db = (pool ?? { query: async (q: string, v?: unknown[]) => (v ? memoria!.query(q, v) : (await memoria!.exec(q)).at(-1) ?? { rows: [] }) }) as unknown as Base;
+  await actualizarTablas(db);
   enviados = []; pedidosAClaude = []; guion = [];
 });
 
@@ -336,6 +340,59 @@ test("la IA guarda el mail y no lo vuelve a pedir", async () => {
   expect((await filas("contactos"))[0].email).toBe("ana@x.com");
   await llega([msj("quiero un pack")]);
   expect(ficha()).toContain("ya está cargado: mail");
+});
+
+test("una base en uso se pone al día sin perder nada", async () => {
+  // Como estaba antes: sin las columnas ni la tabla nuevas.
+  await db.query("drop table actividad");
+  await db.query("alter table contactos drop column tipo");
+  await db.query("alter table consultas drop column tipo");
+  await db.query("insert into contactos (nombre, email, origen) values ('Vieja', 'vieja@x.com', 'manual')");
+  await db.query("insert into consultas (contacto_id, categoria, responsable, resumen, total, origen, estado, confirmado_por, confirmado_en) select id, 'pedido', 'luca', 'Algo', 1520, 'manual', 'confirmada', 'Agus', now() from contactos");
+  const [contactos, consultas, productos] = [await filas("contactos"), await filas("consultas"), await filas("productos")];
+  await Promise.all([actualizarTablas(db), actualizarTablas(db)]);
+  expect(await filas("contactos")).toEqual(contactos.map((c) => ({ ...c, tipo: null })));
+  expect(await filas("consultas")).toEqual(consultas.map((c) => ({ ...c, tipo: null })));
+  expect(await filas("productos")).toEqual(productos);
+  expect((await historia(db, contactos[0].id)).map((h) => h.tipo).sort()).toEqual(["alta", "estado", "pedido"]);
+});
+
+test("mover, deshacer, cambiar de cliente y eliminar un pedido", async () => {
+  const ana = (await guardarContacto(db, { nombre: "Ana", telefono: "549111", tipo: "empresa" }, "manual")).id;
+  const beto = (await guardarContacto(db, { nombre: "Béto", telefono: "549112" }, "manual")).id;
+  const id = await crearConsulta(db, { contacto: ana, categoria: "pedido", responsable: "luca", resumen: "Pernil", total: 1500, origen: "manual" });
+  expect((await tablero(db))[0]).toMatchObject({ tipo: "empresa" });
+
+  await cambiarEstado(db, id, "confirmada", "Luca");
+  await db.query("update consultas set confirmado_en = '2026-12-01T12:00:00Z'");
+  const m = await cambiarEstado(db, id, "perdida", "Nico");
+  expect(await cambiarEstado(db, id, "perdida", "Nico")).toBeUndefined(); // ya estaba ahí
+  expect((await tablero(db))[0]).toMatchObject({ estado: "perdida", confirmado_por: null });
+  expect(await deshacerMovimiento(db, m!)).toBe(true);
+  expect((await tablero(db))[0]).toMatchObject({ estado: "confirmada", confirmado_por: "Luca", confirmado_en: new Date("2026-12-01T12:00:00Z") });
+  expect(await deshacerMovimiento(db, m!)).toBe(false);
+  expect(await ventasPor(db, "tipo")).toEqual([{ clave: "empresa", pedidos: 1, vendido: 1500 }]);
+
+  await anotar(db, { contacto: beto, tipo: "nota", autor: "Agus", texto: "Llamar" });
+  await cambiarCliente(db, id, beto, "Agus");
+  expect(await consultasDe(db, ana)).toHaveLength(0);
+  expect((await historia(db, beto)).map((h) => h.tipo).sort()).toEqual(["alta", "cambio", "estado", "nota", "pedido"]);
+  expect((await buscarContactos(db, "BETO", "", 1)).map((c) => c.id)).toEqual([beto]);
+  expect(await buscarContactos(db, "%", "", 1)).toEqual([]);
+
+  await borrarConsulta(db, id, "Agus");
+  expect(await tablero(db)).toEqual([]);
+  expect(await ventasPorMes(db)).toEqual([]);
+  expect((await historia(db, beto)).find((h) => h.texto.startsWith("Eliminó"))?.texto).toBe('Eliminó el pedido "Pernil" de $1.500');
+});
+
+test("filtra por fecha de creación, con la hora de Buenos Aires y también lo cerrado hace mucho", async () => {
+  const ana = (await guardarContacto(db, { telefono: "549111" }, "manual")).id;
+  const id = await crearConsulta(db, { contacto: ana, categoria: "pedido", responsable: "luca", resumen: "x", origen: "manual" });
+  await db.query("update consultas set estado = 'entregada', creado = '2026-06-11T01:00:00Z', actualizado = '2026-06-11T01:00:00Z' where id = $1", [id]);
+  expect(await tablero(db)).toHaveLength(0);
+  expect(await tablero(db, "2026-06-10", "2026-06-10")).toHaveLength(1);
+  expect(await tablero(db, "2026-06-11")).toHaveLength(0);
 });
 
 test("controles de texto", () => {

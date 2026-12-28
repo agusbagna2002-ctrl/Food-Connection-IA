@@ -25,6 +25,10 @@ Con el primer usuario creado, `/preparar` deja de funcionar y `CLAVE_INICIAL` se
 
 Copiar `.env.example` como `.env`, completar `DATABASE_URL` y correr `npm install`, `npm run db` (crea las tablas; se puede repetir, no borra nada ni pisa productos ya editados) y `npm run dev`. `npm run usuario -- mail@ejemplo.com "Nombre"` crea un usuario o le cambia la contraseña.
 
+### Al publicar una versión nueva
+
+Vercel publica solo cada cambio de `main`. Si la versión suma columnas o tablas, la app pone la base al día sola (`src/actualizaciones.ts`). Ahí solo se agrega: nunca se borra ni se pisa un dato.
+
 ## Conectar WhatsApp
 
 1. En developers.facebook.com, crear una app de tipo empresa y sumarle WhatsApp. Conviene un número nuevo: **no puede ser el de ninguna persona a la que se deriva**.

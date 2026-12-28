@@ -1,21 +1,26 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import Image from "next/image";
 import { salir } from "@/app/acciones";
-import { Navegacion } from "@/componentes/navegacion";
+import { BuscadorGeneral, Navegacion } from "@/componentes/navegacion";
+import { ProveedorPanel } from "@/componentes/panel";
+import { PanelLateral } from "@/componentes/panel-lateral";
 import { exigirUsuario } from "@/src/sesion";
+import "../panel.css";
 
 export const dynamic = "force-dynamic";
 
 export default async function Panel({ children }: { children: ReactNode }) {
   const usuario = await exigirUsuario();
   return (
-    <>
+    <ProveedorPanel>
       <header className="barra">
-        <Image src="/logo-negro.png" alt="Food Connection" width={45} height={60} />
+        <Image src="/logo-negro.png" alt="Food Connection" width={36} height={48} />
         <Navegacion />
+        <BuscadorGeneral />
         <form action={salir}><span>{usuario.nombre}</span><button className="enlace">Salir</button></form>
       </header>
       <main>{children}</main>
-    </>
+      <Suspense><PanelLateral /></Suspense>
+    </ProveedorPanel>
   );
 }

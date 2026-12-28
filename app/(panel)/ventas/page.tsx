@@ -1,4 +1,4 @@
-import { ORIGENES, pesos } from "@/componentes/formato";
+import { ORIGENES, pesos, TIPOS } from "@/componentes/formato";
 import { hoyEnArgentina } from "@/src/catalogo";
 import { ETIQUETAS } from "@/src/derivacion";
 import { conversion, masVendidos, ventasPor, ventasPorMes, type Grupo } from "@/src/panel";
@@ -20,8 +20,8 @@ function TablaGrupo({ titulo, grupos, nombres }: { titulo: string; grupos: Grupo
 export default async function PaginaVentas() {
   await exigirUsuario();
   const db = base();
-  const [meses, productos, tipos, origenes, c] = await Promise.all([
-    ventasPorMes(db), masVendidos(db), ventasPor(db, "categoria"), ventasPor(db, "origen"), conversion(db),
+  const [meses, productos, tipos, origenes, quienes, c] = await Promise.all([
+    ventasPorMes(db), masVendidos(db), ventasPor(db, "categoria"), ventasPor(db, "origen"), ventasPor(db, "tipo"), conversion(db),
   ]);
   const mes = hoyEnArgentina().slice(0, 7);
   const actual = meses.find((m) => m.mes === mes) ?? { mes, pedidos: 0, vendido: 0 };
@@ -54,6 +54,7 @@ export default async function PaginaVentas() {
           </section>
           <TablaGrupo titulo="Por tipo de pedido, 12 meses" grupos={tipos} nombres={ETIQUETAS} />
           <TablaGrupo titulo="Por dónde entraron, 12 meses" grupos={origenes} nombres={ORIGENES} />
+          <TablaGrupo titulo="Particulares y empresas, 12 meses" grupos={quienes} nombres={{ ...TIPOS, sin_definir: "Sin definir" }} />
         </div>
       ) : <p className="caja tenue">Las métricas aparecen cuando se confirme el primer pedido.</p>}
     </>

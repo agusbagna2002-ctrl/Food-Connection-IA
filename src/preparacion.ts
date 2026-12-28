@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Base } from "./base";
+import { actualizarTablas } from "./actualizaciones";
 import { base } from "./servicios";
 import { crearUsuario } from "./usuarios";
 
@@ -33,6 +34,7 @@ export async function crearTablas(db: Base): Promise<void> {
   for (const archivo of ["001_tablas.sql", "002_catalogo_inicial.sql"]) {
     await db.query(await readFile(join(process.cwd(), "sql", archivo), "utf8"));
   }
+  await actualizarTablas(db);
 }
 
 const huella = (t: string) => createHash("sha256").update(t).digest();

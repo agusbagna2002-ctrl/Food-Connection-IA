@@ -4,10 +4,11 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { crearConsulta } from "@/src/base";
+import { crearConsulta, type Pedido } from "@/src/base";
 import { guardarContacto, importarContactos, leerArchivo, type Importacion } from "@/src/contactos";
 import { CATEGORIAS, NOMBRES, REPARTO, type Responsable } from "@/src/derivacion";
-import { cambiarEstado, ESTADOS, type Estado } from "@/src/panel";
+import { anotar, borrarConsulta, cambiarCliente, cambiarEstado, deshacerMovimiento } from "@/src/panel";
+import { ESTADOS, type Estado } from "@/src/estados";
 import { recibirPedidoWeb, type ResultadoWeb } from "@/src/pedido-web";
 import { avisos, base } from "@/src/servicios";
 import { COOKIE, exigirUsuario, opcionesCookie } from "@/src/sesion";
@@ -71,60 +72,78 @@ export async function salir() {
   redirect("/ingresar");
 }
 
-// ---- Contactos ----
+// ---- Clientes ----
 
+export type Respuesta<T = object> = { error: string } | ({ error?: undefined } & T);
+const refrescar = () => revalidatePath("/", "layout");
+const TELEFONO = "Revisá el teléfono: va con código de área, por ejemplo 11 1234-5678.";
+const tipo = z.preprocess(vacioEsNada, z.enum(["particular", "empresa"]).nullable());
+
+// Cada campo se guarda solo, al salir de él. El teléfono queda siempre escrito igual.
 const Contacto = z.object({
-  nombre: texto(120), telefono: texto(40), email: z.preprocess(vacioEsNada, z.email("Ese mail no parece válido.").max(200).toLowerCase().nullable()),
-  empresa: texto(120), notas: texto(4000),
+  nombre: texto(120),
+  telefono: texto(40).transform((t, ctx) => {
+    const n = t && normalizarTelefono(t);
+    if (n === undefined) ctx.addIssue({ code: "custom", message: TELEFONO });
+    return n || null;
+  }),
+  email: z.preprocess(vacioEsNada, z.email("Ese mail no parece válido.").max(200).toLowerCase().nullable()),
+  empresa: texto(120), notas: texto(4000), tipo,
 });
 
-function leerContacto(f: FormData) {
-  const r = Contacto.safeParse(Object.fromEntries(f));
+export async function crearContacto(datos: unknown): Promise<Respuesta<{ id: string; nuevo: boolean }>> {
+  await exigirUsuario();
+  const r = Contacto.partial().safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
-  const telefono = r.data.telefono && normalizarTelefono(r.data.telefono);
-  if (telefono === undefined) return { error: "Revisá el teléfono: va con código de área, por ejemplo 11 1234-5678." };
-  return { datos: { ...r.data, telefono: telefono || null } };
+  if (!r.data.telefono && !r.data.email) return { error: "Cargá al menos un teléfono o un mail." };
+  const limpio = Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, v ?? undefined]));
+  const guardado = await guardarContacto(base(), limpio, "manual");
+  refrescar();
+  return guardado;
 }
 
-export async function crearContacto(_: Aviso, f: FormData): Promise<Aviso> {
+export async function cambiarContacto(contacto: string, campo: string, valor: string): Promise<Respuesta> {
   await exigirUsuario();
-  const { datos, error } = leerContacto(f);
-  if (!datos) return { error };
-  if (!datos.telefono && !datos.email) return { error: "Cargá al menos un teléfono o un mail." };
-  const limpio = Object.fromEntries(Object.entries(datos).map(([k, v]) => [k, v ?? undefined]));
-  const r = await guardarContacto(base(), limpio, "manual");
-  redirect(`/contactos/${r.id}${r.nuevo ? "" : "?existia=1"}`);
-}
-
-export async function editarContacto(_: Aviso, f: FormData): Promise<Aviso> {
-  await exigirUsuario();
-  const contacto = id.parse(f.get("id"));
-  const { datos, error } = leerContacto(f);
-  if (!datos) return { error };
+  const r = campoDe(Contacto, campo, valor);
+  if ("error" in r) return { error: r.error! };
   try {
-    await base().query("update contactos set nombre = $2, telefono = $3, email = $4, empresa = $5, notas = $6 where id = $1",
-      [contacto, datos.nombre, datos.telefono, datos.email, datos.empresa, datos.notas]);
+    await base().query(`update contactos set ${campo} = $2 where id = $1`, [id.parse(contacto), r.valor]);
   } catch (e) {
-    if (repetido(e)) return { error: "Ya hay otro contacto con ese teléfono o ese mail." };
+    if (repetido(e)) return { error: "Ya hay otro cliente con ese dato." };
     throw e;
   }
-  revalidatePath(`/contactos/${contacto}`);
-  return { ok: "Guardado." };
+  refrescar();
+  return {};
 }
 
-export async function borrarContacto(f: FormData) {
-  await exigirUsuario();
-  await base().query("delete from contactos where id = $1", [id.parse(f.get("id"))]);
-  redirect("/contactos");
+/** Valida un solo campo. Que el nombre exista en el esquema es lo que permite usarlo como columna. */
+function campoDe(esquema: z.ZodObject, campo: string, valor: string): { error: string } | { valor: unknown } {
+  if (!Object.hasOwn(esquema.shape, campo)) return { error: "Ese dato no se puede cambiar." };
+  const r = (esquema.shape[campo] as z.ZodType).safeParse(valor);
+  return r.success ? { valor: r.data } : { error: primerError(r.error) };
 }
 
-export async function pausar(f: FormData) {
+export async function borrarContacto(contacto: string): Promise<Respuesta> {
   await exigirUsuario();
-  const contacto = id.parse(f.get("id"));
+  await base().query("delete from contactos where id = $1", [id.parse(contacto)]);
+  refrescar();
+  return {};
+}
+
+export async function pausar(contacto: string, pausada: boolean): Promise<Respuesta> {
+  await exigirUsuario();
   await base().query(
     "update contactos set pausado_hasta = case when $2 then 'infinity'::timestamptz end, derivado_a = null where id = $1",
-    [contacto, f.get("pausar") === "si"]);
-  revalidatePath(`/contactos/${contacto}`);
+    [id.parse(contacto), pausada]);
+  return {};
+}
+
+export async function agregarNota(contacto: string, nota: string): Promise<Respuesta> {
+  const usuario = await exigirUsuario();
+  const r = z.string().trim().min(1, "La nota está vacía.").max(4000).safeParse(nota);
+  if (!r.success) return { error: primerError(r.error) };
+  await anotar(base(), { contacto: id.parse(contacto), tipo: "nota", autor: usuario.nombre, texto: r.data });
+  return {};
 }
 
 export async function importar(_: { error?: string; resultado?: Importacion } | undefined, f: FormData) {
@@ -143,43 +162,93 @@ export async function importar(_: { error?: string; resultado?: Importacion } | 
 
 // ---- Consultas y pedidos ----
 
-export async function moverConsulta(f: FormData) {
+export async function moverConsulta(consulta: string, estado: string): Promise<Respuesta<{ movimiento?: string }>> {
   const usuario = await exigirUsuario();
-  const estado = z.enum(Object.keys(ESTADOS) as [Estado, ...Estado[]]).parse(f.get("estado"));
-  await cambiarEstado(base(), id.parse(f.get("id")), estado, usuario.nombre);
-  revalidatePath("/", "layout");
+  const nuevo = z.enum(Object.keys(ESTADOS) as [Estado, ...Estado[]]).parse(estado);
+  const movimiento = await cambiarEstado(base(), id.parse(consulta), nuevo, usuario.nombre);
+  refrescar();
+  return { movimiento };
 }
+
+export async function deshacer(movimiento: string): Promise<Respuesta> {
+  await exigirUsuario();
+  const listo = await deshacerMovimiento(base(), id.parse(movimiento));
+  refrescar();
+  return listo ? {} : { error: "No se pudo deshacer: el pedido cambió después." };
+}
+
+const Productos = z.object({
+  medio_pago: z.enum(["efectivo", "transferencia"]),
+  lineas: z.array(z.object({
+    id: z.string().min(1).max(100), nombre: z.string().trim().min(1, "Falta el nombre de un producto.").max(200),
+    cantidad: z.number().int("La cantidad va en números enteros.").positive("La cantidad tiene que ser mayor a cero.").max(100_000),
+    precio: z.number().int().nonnegative().max(1_000_000_000), lote: z.number().int().positive().max(100_000),
+  })).max(100),
+});
+
+/** El precio lo decide quien carga el pedido, que puede cambiar el del catálogo. La cuenta la hace siempre el servidor. */
+function armarPedido(d: z.infer<typeof Productos>): Pedido | undefined {
+  const detalle = d.lineas.map(({ lote, ...l }) => ({ ...l, subtotal: Math.round((l.precio * l.cantidad) / lote) }));
+  return detalle.length ? { medio_pago: d.medio_pago, detalle, total: detalle.reduce((s, l) => s + l.subtotal, 0) } : undefined;
+}
+const MUY_ALTO = "El total es demasiado alto. Revisá cantidades y precios.";
+const TOPE = 2_000_000_000;
 
 const responsables = Object.keys(NOMBRES) as [Responsable, ...Responsable[]];
+const Consulta = z.object({
+  categoria: z.enum(CATEGORIAS), responsable: z.enum(responsables), tipo, resumen: z.string().trim().max(4000),
+  fecha_evento: fecha, personas: entero, total: entero,
+  entrega: z.preprocess(vacioEsNada, z.enum(["retiro", "envio"]).nullable()), horario: texto(60), direccion: texto(300), costo_envio: entero,
+});
 
-export async function nuevaConsulta(_: Aviso, f: FormData): Promise<Aviso> {
+export async function crearPedido(datos: unknown): Promise<Respuesta<{ id: string }>> {
   await exigirUsuario();
-  const r = z.object({
-    contacto: id, categoria: z.enum(CATEGORIAS), resumen: z.string().trim().min(1, "Escribí qué necesita.").max(4000),
-    fecha_evento: fecha, personas: entero, total: entero,
-  }).safeParse(Object.fromEntries(f));
+  const r = Consulta.partial().required({ categoria: true, resumen: true }).extend({ contacto: id, productos: Productos }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
-  await crearConsulta(base(), { ...r.data, responsable: REPARTO[r.data.categoria], origen: "manual" });
-  revalidatePath("/", "layout");
-  return { ok: "Consulta cargada." };
+  const { productos, total, ...d } = r.data;
+  const pedido = armarPedido(productos);
+  if (!d.resumen && !pedido) return { error: "Elegí algún producto o escribí qué necesita." };
+  if (pedido && pedido.total > TOPE) return { error: MUY_ALTO };
+  const nuevo = await crearConsulta(base(), {
+    ...d, responsable: d.responsable ?? REPARTO[d.categoria], origen: "manual", total, pedido: pedido && { ...pedido, total: total ?? pedido.total },
+  });
+  refrescar();
+  return { id: nuevo };
 }
 
-export async function editarConsulta(_: Aviso, f: FormData): Promise<Aviso> {
+export async function cambiarConsulta(consulta: string, campo: string, valor: string): Promise<Respuesta> {
   await exigirUsuario();
-  const r = z.object({
-    id, categoria: z.enum(CATEGORIAS), responsable: z.enum(responsables), resumen: z.string().trim().min(1, "El detalle no puede quedar vacío.").max(4000),
-    fecha_evento: fecha, personas: entero, total: entero,
-    entrega: z.preprocess(vacioEsNada, z.enum(["retiro", "envio"]).nullable()), horario: texto(60), direccion: texto(300), costo_envio: entero,
-  }).safeParse(Object.fromEntries(f));
+  const r = campoDe(Consulta, campo, valor);
+  if ("error" in r) return { error: r.error! };
+  await base().query(`update consultas set ${campo} = $2, actualizado = now() where id = $1`, [id.parse(consulta), r.valor]);
+  refrescar();
+  return {};
+}
+
+export async function guardarProductosDelPedido(consulta: string, datos: unknown): Promise<Respuesta> {
+  await exigirUsuario();
+  const r = Productos.safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
-  const d = r.data;
-  await base().query(
-    `update consultas set categoria = $2, responsable = $3, resumen = $4, fecha_evento = $5::date, personas = $6, total = $7,
-       entrega = $8, horario = $9, direccion = $10, costo_envio = $11, actualizado = now() where id = $1`,
-    [d.id, d.categoria, d.responsable, d.resumen, d.fecha_evento, d.personas, d.total,
-      d.entrega, d.horario, d.direccion, d.costo_envio]);
-  revalidatePath("/", "layout");
-  return { ok: "Guardado." };
+  const pedido = armarPedido(r.data);
+  if (pedido && pedido.total > TOPE) return { error: MUY_ALTO };
+  await base().query("update consultas set detalle = $2::jsonb, medio_pago = $3, total = $4, actualizado = now() where id = $1",
+    [id.parse(consulta), pedido ? JSON.stringify(pedido.detalle) : null, r.data.medio_pago, pedido?.total ?? null]);
+  refrescar();
+  return {};
+}
+
+export async function asociarCliente(consulta: string, contacto: string): Promise<Respuesta> {
+  const usuario = await exigirUsuario();
+  await cambiarCliente(base(), id.parse(consulta), id.parse(contacto), usuario.nombre);
+  refrescar();
+  return {};
+}
+
+export async function borrarPedido(consulta: string): Promise<Respuesta> {
+  const usuario = await exigirUsuario();
+  await borrarConsulta(base(), id.parse(consulta), usuario.nombre);
+  refrescar();
+  return {};
 }
 
 // ---- Productos ----

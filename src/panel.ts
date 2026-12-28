@@ -1,30 +1,27 @@
 // Consultas a la base que usa el panel.
-import type { Base, Entrega } from "./base";
+import type { Base, Entrega, Tipo } from "./base";
 import type { Linea } from "./cotizador";
-
-export const ESTADOS = {
-  nueva: "Nueva", presupuestada: "Presupuestada", esperando_pago: "Confirmar pago",
-  confirmada: "Confirmada", entregada: "Entregada", perdida: "Perdida",
-} as const;
-export type Estado = keyof typeof ESTADOS;
+import type { Estado } from "./estados";
+import { plano } from "./texto";
 
 export type Consulta = {
-  id: string; contacto_id: string; contacto: string; telefono: string | null; email: string | null; categoria: string; responsable: string; resumen: string;
+  id: string; contacto_id: string; contacto: string; telefono: string | null; email: string | null; categoria: string; responsable: string; resumen: string; tipo: Tipo | null; empresa: string | null;
   fecha_evento: string | null; personas: number | null; medio_pago: string | null; detalle: Linea[] | null; total: number | null;
   entrega: Entrega | null; horario: string | null; direccion: string | null; costo_envio: number | null;
   origen: string; estado: Estado; creado: Date; confirmado_por: string | null; confirmado_en: Date | null;
 };
 const NOMBRE = "coalesce(c.nombre, c.nombre_whatsapp, c.telefono, c.email, 'Sin nombre')";
-const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen,
+const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen, coalesce(q.tipo, c.tipo) as tipo, c.empresa,
   q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.entrega, q.horario, q.direccion, q.costo_envio, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en
   from consultas q join contactos c on c.id = q.contacto_id`;
 
-/** Tablero: lo abierto, más lo cerrado en los últimos 30 días. */
-export const tablero = async (db: Base, responsable?: string): Promise<Consulta[]> =>
+const CREADA = "(q.creado at time zone 'America/Argentina/Buenos_Aires')::date";
+/** Tablero: lo abierto, más lo cerrado en los últimos 30 días. Con fechas de creación, todo lo de ese período. */
+export const tablero = async (db: Base, desde?: string, hasta?: string): Promise<Consulta[]> =>
   (await db.query<Consulta>(
-    `${CONSULTA} where ($1::text is null or q.responsable = $1)
-       and (q.estado not in ('entregada', 'perdida') or q.actualizado > now() - interval '30 days')
-     order by q.fecha_evento asc nulls last, q.id desc limit 500`, [responsable ?? null])).rows;
+    `${CONSULTA} where ($1::date is null or ${CREADA} >= $1::date) and ($2::date is null or ${CREADA} <= $2::date)
+       and ($1::date is not null or $2::date is not null or q.estado not in ('entregada', 'perdida') or q.actualizado > now() - interval '30 days')
+     order by q.fecha_evento asc nulls last, q.id desc limit 1000`, [desde ?? null, hasta ?? null])).rows;
 
 export const verConsulta = async (db: Base, id: string): Promise<Consulta | undefined> =>
   (await db.query<Consulta>(`${CONSULTA} where q.id = $1`, [id])).rows[0];
@@ -32,35 +29,84 @@ export const verConsulta = async (db: Base, id: string): Promise<Consulta | unde
 export const consultasDe = async (db: Base, contacto: string): Promise<Consulta[]> =>
   (await db.query<Consulta>(`${CONSULTA} where q.contacto_id = $1 order by q.id desc`, [contacto])).rows;
 
-/** Pasar a "confirmada" registra quién y cuándo. Volver atrás borra esa marca. */
-export const cambiarEstado = (db: Base, id: string, estado: Estado, usuario: string) =>
+/** Pasar a "confirmada" registra quién y cuándo. Volver atrás borra esa marca. Devuelve el movimiento, para deshacerlo. */
+export const cambiarEstado = async (db: Base, id: string, estado: Estado, usuario: string): Promise<string | undefined> =>
+  (await db.query<{ id: string }>(
+    `with antes as (select id, contacto_id, estado, confirmado_por, confirmado_en from consultas where id = $1 and estado <> $2 for update),
+     cambio as (update consultas q set estado = $2, actualizado = now(),
+       confirmado_por = case when $2 in ('confirmada', 'entregada') then coalesce(q.confirmado_por, $3) end,
+       confirmado_en = case when $2 in ('confirmada', 'entregada') then coalesce(q.confirmado_en, now()) end
+       from antes where q.id = antes.id returning q.id)
+     insert into actividad (contacto_id, consulta_id, tipo, autor, texto, previo)
+     select contacto_id, id, 'estado', $3, $2, jsonb_build_object('estado', estado, 'confirmado_por', confirmado_por, 'confirmado_en', confirmado_en)
+     from antes where exists (select 1 from cambio) returning id::text`, [id, estado, usuario])).rows[0]?.id;
+
+/** Vuelve el pedido a como estaba, con su confirmación original. No hace nada si después lo movieron de nuevo. */
+export const deshacerMovimiento = async (db: Base, movimiento: string): Promise<boolean> =>
+  (await db.query(
+    `with m as (delete from actividad a where a.id = $1 and a.tipo = 'estado'
+       and a.id = (select max(id) from actividad where consulta_id = a.consulta_id and tipo = 'estado') returning consulta_id, previo)
+     update consultas q set estado = m.previo->>'estado', confirmado_por = m.previo->>'confirmado_por',
+       confirmado_en = (m.previo->>'confirmado_en')::timestamptz, actualizado = now()
+     from m where q.id = m.consulta_id returning q.id`, [movimiento])).rows.length > 0;
+
+export const anotar = (db: Base, a: { contacto: string; consulta?: string; tipo: "nota" | "cambio"; autor: string; texto: string }) =>
+  db.query("insert into actividad (contacto_id, consulta_id, tipo, autor, texto) values ($1, $2, $3, $4, $5)",
+    [a.contacto, a.consulta ?? null, a.tipo, a.autor, a.texto]);
+
+const nombrePedido = "coalesce(nullif(left(resumen, 80), ''), detalle->0->>'nombre', 'sin detalle')";
+
+/** Borra el pedido y deja escrito en la ficha quién lo hizo. */
+export const borrarConsulta = (db: Base, id: string, usuario: string) =>
   db.query(
-    `update consultas set estado = $2, actualizado = now(),
-       confirmado_por = case when $2 in ('confirmada', 'entregada') then coalesce(confirmado_por, $3) end,
-       confirmado_en = case when $2 in ('confirmada', 'entregada') then coalesce(confirmado_en, now()) end
-     where id = $1`, [id, estado, usuario]);
+    `with q as (delete from consultas where id = $1 returning contacto_id, resumen, detalle, total)
+     insert into actividad (contacto_id, tipo, autor, texto)
+     select contacto_id, 'cambio', $2, 'Eliminó el pedido "' || ${nombrePedido} || '"' || coalesce(' de $' || replace(to_char(total, 'FM999,999,999,999'), ',', '.'), '') from q`, [id, usuario]);
+
+/** Asocia el pedido a otro cliente, con su historial. */
+export const cambiarCliente = async (db: Base, id: string, contacto: string, usuario: string): Promise<void> => {
+  const { rows } = await db.query(
+    "update consultas set contacto_id = $2, actualizado = now() where id = $1 and contacto_id <> $2 returning id", [id, contacto]);
+  if (!rows.length) return;
+  await db.query("update actividad set contacto_id = $2 where consulta_id = $1", [id, contacto]);
+  const { nombre } = (await db.query<{ nombre: string }>(`select ${NOMBRE} as nombre from contactos c where id = $1`, [contacto])).rows[0]!;
+  await anotar(db, { contacto, consulta: id, tipo: "cambio", autor: usuario, texto: `Asoció el pedido a ${nombre}` });
+};
+
+export type Hecho = { clave: string; tipo: "nota" | "estado" | "cambio" | "pedido" | "alta"; consulta_id: string | null; autor: string | null; texto: string; creado: Date };
+/** Todo lo que pasó con un cliente, de lo más nuevo a lo más viejo. */
+export const historia = async (db: Base, contacto: string): Promise<Hecho[]> =>
+  (await db.query<Hecho>(
+    `select * from (
+       select 'a' || id as clave, tipo, consulta_id::text, autor, texto, creado from actividad where contacto_id = $1
+       union all select 'q' || id, 'pedido', id::text, null, origen, creado from consultas where contacto_id = $1
+       -- lo confirmado antes de que existiera el historial
+       union all select 'c' || id, 'estado', id::text, confirmado_por, 'confirmada', confirmado_en from consultas q
+         where contacto_id = $1 and confirmado_en is not null and not exists (select 1 from actividad where consulta_id = q.id and tipo = 'estado')
+       union all select 'c0', 'alta', null, null, origen, creado from contactos where id = $1
+     ) h order by creado desc, clave limit 200`, [contacto])).rows;
 
 export type FichaContacto = {
   id: string; nombre: string | null; nombre_whatsapp: string | null; telefono: string | null; email: string | null; empresa: string | null;
-  notas: string | null; origen: string; creado: Date; pausado: boolean;
+  notas: string | null; tipo: Tipo | null; origen: string; creado: Date; pausado: boolean;
 };
 export const verFicha = async (db: Base, id: string): Promise<FichaContacto | undefined> =>
   (await db.query<FichaContacto>(
-    `select id::text, nombre, nombre_whatsapp, telefono, email, empresa, notas, origen, creado, coalesce(pausado_hasta > now(), false) as pausado
+    `select id::text, nombre, nombre_whatsapp, telefono, email, empresa, notas, tipo, origen, creado, coalesce(pausado_hasta > now(), false) as pausado
      from contactos where id = $1`, [id])).rows[0];
 
-export type FilaContacto = { id: string; nombre: string; telefono: string | null; email: string | null; empresa: string | null; origen: string; consultas: number; comprado: number };
+export type FilaContacto = { id: string; nombre: string; tipo: Tipo | null; telefono: string | null; email: string | null; empresa: string | null; origen: string; consultas: number; comprado: number };
 export const POR_PAGINA = 50;
-export const buscarContactos = async (db: Base, texto: string, origen: string, pagina: number): Promise<FilaContacto[]> =>
+export const buscarContactos = async (db: Base, texto: string, origen: string, pagina: number, tipo = ""): Promise<FilaContacto[]> =>
   (await db.query<FilaContacto>(
-    `select c.id::text, ${NOMBRE} as nombre, c.telefono, c.email, c.empresa, c.origen, count(q.id)::int as consultas,
+    `select c.id::text, ${NOMBRE} as nombre, c.telefono, c.email, c.empresa, c.tipo, c.origen, count(q.id)::int as consultas,
        coalesce(sum(q.total) filter (where q.estado in ('confirmada', 'entregada')), 0)::float8 as comprado
      from contactos c left join consultas q on q.contacto_id = c.id
-     where ($1 = '' or concat_ws(' ', c.nombre, c.nombre_whatsapp, c.telefono, c.email, c.empresa) ilike '%' || $1 || '%'
+     where ($1 = '' or lower(translate(concat_ws(' ', c.nombre, c.nombre_whatsapp, c.telefono, c.email, c.empresa), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')) like '%' || $1 || '%'
             or ($2 <> '' and c.telefono like '%' || $2 || '%'))
-       and ($3 = '' or c.origen = $3)
+       and ($3 = '' or c.origen = $3) and ($5 = '' or c.tipo = $5)
      group by c.id order by c.id desc limit ${POR_PAGINA + 1} offset $4::int`,
-    [texto, texto.replace(/\D/g, ""), origen, (pagina - 1) * POR_PAGINA])).rows;
+    [plano(texto).replace(/[\\%_]/g, "\\$&"), texto.replace(/\D/g, ""), origen, (pagina - 1) * POR_PAGINA, tipo])).rows;
 
 export type Ventas = { mes: string; pedidos: number; vendido: number };
 /** Últimos 12 meses, según cuándo se confirmó. */
@@ -73,10 +119,10 @@ export const ventasPorMes = async (db: Base): Promise<Ventas[]> =>
 
 export type Grupo = { clave: string; pedidos: number; vendido: number };
 /** Mismo período, separado por tipo de pedido o por dónde entró. */
-export const ventasPor = async (db: Base, campo: "categoria" | "origen"): Promise<Grupo[]> =>
+export const ventasPor = async (db: Base, campo: "categoria" | "origen" | "tipo"): Promise<Grupo[]> =>
   (await db.query<Grupo>(
-    `select ${campo} as clave, count(*)::int as pedidos, sum(total)::float8 as vendido from consultas
-     where estado in ('confirmada', 'entregada') and total is not null and confirmado_en > now() - interval '12 months' group by 1 order by 3 desc`)).rows;
+    `select ${campo === "tipo" ? "coalesce(q.tipo, c.tipo, 'sin_definir')" : `q.${campo}`} as clave, count(*)::int as pedidos, sum(q.total)::float8 as vendido
+     from consultas q join contactos c on c.id = q.contacto_id where estado in ('confirmada', 'entregada') and total is not null and confirmado_en > now() - interval '12 months' group by 1 order by 3 desc`)).rows;
 
 /** De lo que entró en los últimos 30 días, cuánto terminó en venta. */
 export const conversion = async (db: Base): Promise<{ entraron: number; confirmadas: number }> =>
