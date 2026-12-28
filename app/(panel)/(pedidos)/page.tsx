@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Tablero } from "@/componentes/tablero";
 import { hoyEnArgentina } from "@/src/catalogo";
+import { propiedadesDe } from "@/src/propiedades-base";
 import { tablero } from "@/src/panel";
 import { base } from "@/src/servicios";
 import { exigirUsuario } from "@/src/sesion";
@@ -11,5 +12,6 @@ export default async function Pedidos({ searchParams }: { searchParams: Promise<
   await exigirUsuario();
   const q = await searchParams;
   const [desde, hasta] = [fecha(q.desde), fecha(q.hasta)];
-  return <Tablero consultas={await tablero(base(), desde, hasta)} hoy={hoyEnArgentina()} desde={desde} hasta={hasta} />;
+  const [consultas, propiedades] = await Promise.all([tablero(base(), desde, hasta), propiedadesDe(base(), "pedido")]);
+  return <Tablero consultas={consultas} propiedades={propiedades} hoy={hoyEnArgentina()} desde={desde} hasta={hasta} />;
 }

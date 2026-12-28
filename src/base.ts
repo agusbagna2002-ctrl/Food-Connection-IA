@@ -1,5 +1,6 @@
 import { cambiar, cargar, quienCarga } from "./cambios";
 import type { Linea } from "./cotizador";
+import type { Valores } from "./propiedades";
 
 export type Consulta = <T = Record<string, unknown>>(sql: string, valores?: unknown[]) => Promise<{ rows: T[] }>;
 export type Base = { query: Consulta };
@@ -78,6 +79,7 @@ export type NuevaConsulta = {
   tipo?: Tipo | null; entrega?: Entrega | null; horario?: string | null; direccion?: string | null; costo_envio?: number | null;
   /** Un pedido web ya viene completo: entra aparte aunque el cliente tenga otro abierto. */
   aparte?: boolean;
+  propiedades?: Valores;
   /** Quién lo cargó, si fue una persona. */
   autor?: string;
 };
@@ -100,7 +102,8 @@ export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string>
     const [abierto] = await cambiar(db, "consultas",
       `id = (select id from consultas where contacto_id = $1 and estado in ('nueva', 'presupuestada', 'esperando_pago')
              order by (total is not null) desc, id desc limit 1)`,
-      "estado = 'esperando_pago', resumen = left(resumen || E'\\n' || $2::text, 4000), actualizado = now()", [c.contacto, c.resumen], quien);
+      "estado = 'esperando_pago', resumen = left(resumen || E'\\n' || $2::text, 4000), propiedades = propiedades || $3::jsonb, actualizado = now()",
+      [c.contacto, c.resumen, JSON.stringify(c.propiedades ?? {})], quien);
     if (abierto) return abierto;
   }
   const datos = [
@@ -120,9 +123,9 @@ export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string>
     if (abierto) return abierto;
   }
   return (await cargar(db, "consultas",
-    `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, entrega, horario, direccion, costo_envio, tipo, responsable, origen, estado)
-     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10, $11, $12::int, $13, $14, $15, case when $6::int > 0 then 'presupuestada' else 'nueva' end)`,
-    [...datos, c.responsable, c.origen], quien))!;
+    `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, entrega, horario, direccion, costo_envio, tipo, responsable, origen, propiedades, estado)
+     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10, $11, $12::int, $13, $14, $15, $16::jsonb, case when $6::int > 0 then 'presupuestada' else 'nueva' end)`,
+    [...datos, c.responsable, c.origen, JSON.stringify(c.propiedades ?? {})], quien))!;
 }
 
 /** Completa la ficha con lo que dijo el cliente, sin pisar lo que ya está cargado. */

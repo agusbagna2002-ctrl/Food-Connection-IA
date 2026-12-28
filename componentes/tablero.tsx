@@ -6,8 +6,10 @@ import { DndContext, DragOverlay, MouseSensor, TouchSensor, useDraggable, useDro
 import { ETIQUETAS, NOMBRES, tiposDePedido } from "@/src/derivacion";
 import { ESTADOS, type Estado } from "@/src/estados";
 import type { Consulta } from "@/src/panel";
+import { cumpleTodo, type Filtros, type Propiedad } from "@/src/propiedades";
 import { useBorrarPedido } from "./ficha-pedido";
 import { dia, entregaLegible, ORIGENES, pesos, plano, TIPOS } from "./formato";
+import { FiltrosPropios } from "./propiedades";
 import { usePanel } from "./panel";
 
 const tipoDe = (c: Consulta) => ETIQUETAS[c.categoria as keyof typeof ETIQUETAS] ?? c.categoria;
@@ -15,7 +17,7 @@ const productosDe = (c: Consulta) => (c.detalle ?? []).map((l) => `${l.cantidad}
 const buscable = (c: Consulta) =>
   plano([c.contacto, c.empresa, c.telefono, c.email, c.resumen, productosDe(c), tipoDe(c), c.direccion].filter(Boolean).join(" "));
 
-export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[]; hoy: string; desde?: string; hasta?: string }) {
+export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consultas: Consulta[]; propiedades: Propiedad[]; hoy: string; desde?: string; hasta?: string }) {
   const { abrir, mover } = usePanel();
   const [pasando, pasar] = useTransition();
   // La tarjeta cambia de columna al soltarla. Si el servidor falla, vuelve sola.
@@ -26,6 +28,7 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
   const [tipo, setTipo] = useState("");
   const [categoria, setCategoria] = useState("");
   const [origen, setOrigen] = useState("");
+  const [propios, setPropios] = useState<Filtros>({});
   const [llevando, setLlevando] = useState<Consulta>();
   const sensores = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -34,14 +37,14 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
   const filtradas = useMemo(() => {
     const palabras = plano(texto).split(/\s+/).filter(Boolean);
     return visibles.filter((c) => {
-      if ((de && c.responsable !== de) || (tipo && c.tipo !== tipo) || (categoria && c.categoria !== categoria) || (origen && c.origen !== origen)) return false;
+      if ((de && c.responsable !== de) || (tipo && c.tipo !== tipo) || (categoria && c.categoria !== categoria) || (origen && c.origen !== origen) || !cumpleTodo(propiedades, c.propiedades, propios)) return false;
       const t = palabras.length ? buscable(c) : "";
       return palabras.every((p) => t.includes(p));
     });
-  }, [visibles, texto, de, tipo, categoria, origen]);
+  }, [visibles, texto, de, tipo, categoria, origen, propiedades, propios]);
   // Las alergias y los reclamos solo se ofrecen si hay alguno en el tablero.
   const categorias = Object.assign(tiposDePedido(categoria), ...consultas.map((c) => ({ [c.categoria]: tipoDe(c) })));
-  const hayFiltro = Boolean(texto || de || tipo || categoria || origen || desde || hasta);
+  const hayFiltro = Boolean(texto || de || tipo || categoria || origen || Object.keys(propios).length || desde || hasta);
 
   return (
     <div className="pantalla pedidos">
@@ -70,6 +73,7 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
           <option value="">Particulares y empresas</option>
           {Object.entries(TIPOS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
+        <FiltrosPropios propiedades={propiedades} filtros={propios} onCambio={setPropios} />
       </div>
       <DndContext
         id="tablero" sensors={sensores}

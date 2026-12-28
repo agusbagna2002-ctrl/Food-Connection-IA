@@ -3,10 +3,11 @@ import { z } from "zod";
 import type { Base, Tipo } from "./base";
 import { cambiar, cargar, quienCarga } from "./cambios";
 import { normalizarCuit, normalizarDni } from "./documentos";
+import type { Valores } from "./propiedades";
 import { normalizarTelefono } from "./telefono";
 
 export type DatosContacto = {
-  nombre?: string; apellido?: string; dni?: string; cuit?: string; fuente?: string; telefono?: string; email?: string; empresa?: string; notas?: string; id_externo?: string; tipo?: Tipo;
+  nombre?: string; apellido?: string; dni?: string; cuit?: string; fuente?: string; telefono?: string; email?: string; empresa?: string; notas?: string; id_externo?: string; tipo?: Tipo; propiedades?: Valores;
 };
 
 /**
@@ -18,16 +19,16 @@ export async function guardarContacto(
 ): Promise<{ id: string; nuevo: boolean }> {
   const quien = quienCarga(origen, autor);
   const v = [d.nombre ?? null, d.telefono ?? null, d.email?.toLowerCase() ?? null, d.empresa ?? null, d.notas ?? null, d.id_externo ?? null, d.tipo ?? null,
-    d.apellido ?? null, d.dni ?? null, d.cuit ?? null, d.fuente ?? null];
+    d.apellido ?? null, d.dni ?? null, d.cuit ?? null, d.fuente ?? null, JSON.stringify(d.propiedades ?? {})];
   const nuevo = await cargar(db, "contactos",
-    `insert into contactos (nombre, telefono, email, empresa, notas, id_externo, tipo, apellido, dni, cuit, fuente, origen)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict do nothing`, [...v, origen], quien);
+    `insert into contactos (nombre, telefono, email, empresa, notas, id_externo, tipo, apellido, dni, cuit, fuente, propiedades, origen)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13) on conflict do nothing`, [...v, origen], quien);
   if (nuevo) return { id: nuevo, nuevo: true };
   const [existente] = await cambiar(db, "contactos",
     `id = (select id from contactos where telefono = $2 or email = $3 or id_externo = $6
            order by (telefono = $2) desc nulls last, (email = $3) desc nulls last limit 1)`,
     `nombre = coalesce(nombre, $1), empresa = coalesce(empresa, $4), notas = coalesce(notas, $5), tipo = coalesce(tipo, $7),
-       dni = coalesce(dni, $9), cuit = coalesce(cuit, $10), fuente = coalesce(fuente, $11),
+       dni = coalesce(dni, $9), cuit = coalesce(cuit, $10), fuente = coalesce(fuente, $11), propiedades = $12::jsonb || propiedades,
        -- si el nombre cargado ya trae el apellido, no se repite
        apellido = coalesce(apellido, case when strpos(lower(coalesce(nombre, '')), lower($8::text)) = 0 then $8 end),
        telefono = coalesce(telefono, case when not exists (select 1 from contactos where telefono = $2) then $2 end),
@@ -38,7 +39,7 @@ export async function guardarContacto(
 
 // ---- Planillas ----
 
-type CampoPlanilla = Exclude<keyof DatosContacto, "tipo">;
+type CampoPlanilla = Exclude<keyof DatosContacto, "tipo" | "propiedades">;
 const COLUMNAS: Record<CampoPlanilla, string[]> = {
   nombre: ["nombre", "nombre y apellido", "nombre completo", "cliente", "contacto", "name"],
   telefono: ["telefono", "celular", "whatsapp", "tel", "movil", "phone", "telefono/whatsapp"],

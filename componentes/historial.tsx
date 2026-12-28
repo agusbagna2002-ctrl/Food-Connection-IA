@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { leerCambio } from "@/src/cambio-legible";
 import type { Cambio, Objeto } from "@/src/cambios";
+import type { Propiedad } from "@/src/propiedades";
 import { diaYHora } from "./formato";
 import { usePanel } from "./panel";
 import { useTraer } from "./panel-lateral";
@@ -25,6 +26,7 @@ function agrupar(cambios: Cambio[]): Cambio[][] {
 
 export function Historial({ objeto, id }: { objeto: Objeto; id: string }) {
   const { datos, falta } = useTraer<Cambio[]>(`/api/panel/cambios/${objeto}/${encodeURIComponent(id)}`);
+  const { datos: propiedades } = useTraer<Propiedad[]>(`/api/panel/propiedades/${objeto}`);
   const { reintentar } = usePanel();
   const [todos, setTodos] = useState(false);
   if (falta) return <p className="tenue" role="alert">No se pudo cargar el historial. <button className="enlace" onClick={reintentar}>Probar de nuevo</button></p>;
@@ -36,7 +38,7 @@ export function Historial({ objeto, id }: { objeto: Objeto; id: string }) {
       <ol className="historia cambios">
         {(todos ? grupos : grupos.slice(0, A_LA_VISTA)).map((g) => (
           <li key={g[0]!.id}>
-            {g.map((c) => <Linea key={c.id} c={c} />)}
+            {g.map((c) => <Linea key={c.id} c={c} propiedades={propiedades} />)}
             <small>{[g[0]!.autor, DESDE[g[0]!.origen]].filter((t, i, a) => a.indexOf(t) === i).join(" · ")} · {diaYHora(g[0]!.creado)}</small>
           </li>
         ))}
@@ -48,9 +50,9 @@ export function Historial({ objeto, id }: { objeto: Objeto; id: string }) {
   );
 }
 
-function Linea({ c }: { c: Cambio }) {
+function Linea({ c, propiedades }: { c: Cambio; propiedades?: Propiedad[] }) {
   if (c.campo === "alta") return <p>Se cargó en la app</p>;
-  const { etiqueta, anterior, nuevo, lineas } = leerCambio(c);
+  const { etiqueta, anterior, nuevo, lineas } = leerCambio(c, propiedades);
   if (lineas) return <div><b>{etiqueta}</b><ul>{lineas.map((l) => <li key={l}>{l}</li>)}</ul></div>;
   if ((anterior?.length ?? 0) > LARGO || (nuevo?.length ?? 0) > LARGO) {
     return (

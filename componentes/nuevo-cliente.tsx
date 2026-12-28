@@ -5,6 +5,7 @@ import { asociarCliente, crearContacto } from "@/app/acciones";
 import { TIPOS } from "./formato";
 import { FUENTES } from "./fuentes";
 import { usePanel } from "./panel";
+import { CamposPropios, propiasDe } from "./propiedades";
 import { Elegir } from "./productos-pedido";
 
 /** `asociar` es el pedido que pasa a este cliente. Con `luego` sigue con un pedido nuevo. */
@@ -19,7 +20,8 @@ export function NuevoCliente({ asociar, luego }: { asociar: string | null; luego
         className="formulario"
         onSubmit={async (e) => {
           e.preventDefault();
-          const campos = Object.fromEntries(new FormData(e.currentTarget));
+          const f = new FormData(e.currentTarget);
+          const campos = { ...Object.fromEntries(f), propiedades: propiasDe(f) };
           setGuardando(true);
           const r = await hacer(() => crearContacto({ ...campos, tipo }));
           const listo = r && (!asociar || (await hacer(() => asociarCliente(asociar, r.id))));
@@ -48,6 +50,7 @@ export function NuevoCliente({ asociar, luego }: { asociar: string | null; luego
           <datalist id="fuentes">{FUENTES.map((f) => <option key={f} value={f} />)}</datalist>
         </div>
         <label>Notas<textarea name="notas" rows={3} /></label>
+        <CamposPropios objeto="cliente" />
         <button disabled={guardando} aria-busy={guardando}>{luego ? "Guardar y cargar el pedido" : "Guardar cliente"}</button>
       </form>
     </>

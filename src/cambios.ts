@@ -15,6 +15,10 @@ type Tabla = keyof typeof DE;
 // Lo que usa la app por dentro. No es un dato que alguien cargue.
 const INTERNOS = "{id,creado,actualizado,procesando_hasta,pausado_hasta,derivado_a,aviso_enviado,bsuid}";
 
+/** Una fila con sus propiedades sueltas, para registrar cada una como un dato más. */
+const suelta = (fila: string) =>
+  `(${fila} - 'propiedades') || coalesce((select jsonb_object_agg('propiedades.' || key, value) from jsonb_each(${fila} -> 'propiedades')), '{}')`;
+
 /**
  * El cambio y su registro, para encabezar un `with`: Postgres corre la instrucción entera o no guarda nada.
  * Deja a mano `antes` (_id, _antes) y `despues` (la fila nueva). `donde` y `poner` los escribe el código, nunca una persona.
@@ -25,9 +29,11 @@ export function conRegistro(tabla: Tabla, donde: string, poner: string, valores:
     `antes as (select id as _id, to_jsonb(${tabla}) as _antes from ${tabla} where ${donde} for update),
      despues as (update ${tabla} set ${poner} from antes where ${tabla}.id = antes._id returning ${tabla}.*),
      registro as (insert into cambios (${DE[tabla]}, campo, anterior, nuevo, autor, origen)
-       select _id, d.key, nullif(_antes -> d.key, 'null'), nullif(d.value, 'null'), $${n + 1}::text, $${n + 2}::text
-       from despues join antes on antes._id = despues.id, jsonb_each(to_jsonb(despues)) d
-       where d.value is distinct from _antes -> d.key and d.key <> all('${INTERNOS}'::text[]))`,
+       select _id, campo, nullif(d.anterior, 'null'), nullif(d.nuevo, 'null'), $${n + 1}::text, $${n + 2}::text
+       from despues join antes on antes._id = despues.id,
+         lateral (select campo, a.value as anterior, b.value as nuevo
+           from jsonb_each(${suelta("_antes")}) a(campo, value) full join jsonb_each(${suelta("to_jsonb(despues)")}) b(campo, value) using (campo)) d
+       where d.nuevo is distinct from d.anterior and campo <> all('${INTERNOS}'::text[]))`,
     [...valores, quien.autor, quien.origen],
   ];
 }

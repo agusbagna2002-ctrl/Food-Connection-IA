@@ -7,6 +7,7 @@ import { Dato } from "./dato";
 import { pesos } from "./formato";
 import { Historial } from "./historial";
 import { usePanel } from "./panel";
+import { CamposPropios, DatosPropios, propiasDe } from "./propiedades";
 import { Espera, useTraer } from "./panel-lateral";
 
 const mismos = (rubros: string[]) => Object.fromEntries(rubros.map((r) => [r, r]));
@@ -59,6 +60,7 @@ export function FichaProducto({ id }: { id: string }) {
           <Dato etiqueta="Unidad" valor={p.unidad} guardar={guardar("unidad")} />
         </div>
       </section>
+      <DatosPropios objeto="producto" id={id} valores={p.propiedades} />
       <section>
         <h3>Historial de cambios</h3>
         <Historial objeto="producto" id={id} />
@@ -80,7 +82,8 @@ export function NuevoProducto({ rubro }: { rubro: string | null }) {
         className="formulario"
         onSubmit={async (e) => {
           e.preventDefault();
-          const campos = Object.fromEntries(new FormData(e.currentTarget));
+          const f = new FormData(e.currentTarget);
+          const campos = { ...Object.fromEntries(f), propiedades: propiasDe(f) };
           setGuardando(true);
           const r = await hacer(() => crearProducto(campos));
           setGuardando(false);
@@ -109,6 +112,7 @@ export function NuevoProducto({ rubro }: { rubro: string | null }) {
           <label>Se vende de a<input name="lote" inputMode="numeric" /><small>Si es 20, el precio es por las 20</small></label>
           <label>Unidad<input name="unidad" maxLength={100} /></label>
         </div>
+        <CamposPropios objeto="producto" />
         <button disabled={guardando} aria-busy={guardando}>Agregar producto</button>
       </form>
     </>

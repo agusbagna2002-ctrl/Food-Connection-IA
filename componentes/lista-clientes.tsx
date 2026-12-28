@@ -3,21 +3,24 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { FilaContacto } from "@/src/panel";
+import type { Filtros as Propios, Propiedad } from "@/src/propiedades";
 import { useBorrarCliente } from "./ficha-cliente";
 import { ORIGENES, pesos, telefonoLegible, TIPOS } from "./formato";
+import { FiltrosPropios } from "./propiedades";
 import { usePanel } from "./panel";
 
 type Filtros = { q: string; origen: string; tipo: string; p: number };
 
-export function ListaClientes({ filas, hayMas, filtros, fuentes }: { filas: FilaContacto[]; hayMas: boolean; filtros: Filtros; fuentes: string[] }) {
+export function ListaClientes({ filas, hayMas, filtros, fuentes, propiedades, propios }: { propiedades: Propiedad[]; propios: Propios; filas: FilaContacto[]; hayMas: boolean; filtros: Filtros; fuentes: string[] }) {
   const { abrir } = usePanel();
   const borrar = useBorrarCliente();
   const router = useRouter();
   const [buscando, buscar] = useTransition();
   const [texto, setTexto] = useState(filtros.q);
   const ultimo = useRef(filtros.q);
-  const ir = (cambio: Partial<Filtros>) => {
+  const ir = (cambio: Partial<Filtros>, suyos?: Propios) => {
     const q = new URLSearchParams(window.location.search);
+    if (suyos) for (const { nombre } of propiedades) suyos[nombre] ? q.set(`p.${nombre}`, suyos[nombre]) : q.delete(`p.${nombre}`);
     for (const [k, v] of Object.entries({ p: 1, ...cambio })) v && v !== 1 ? q.set(k, String(v)) : q.delete(k);
     buscar(() => router.replace(`/contactos?${q}`, { scroll: false }));
   };
@@ -29,7 +32,7 @@ export function ListaClientes({ filas, hayMas, filtros, fuentes }: { filas: Fila
 
   const canales = Object.entries(ORIGENES);
   const otras = fuentes.filter((f) => !canales.some(([v, n]) => [v, n.toLowerCase()].includes(f.toLowerCase())));
-  const filtra = Boolean(filtros.q || filtros.origen || filtros.tipo);
+  const filtra = Boolean(filtros.q || filtros.origen || filtros.tipo || Object.keys(propios).length);
   return (
     <>
       <div className="herramientas">
@@ -43,6 +46,7 @@ export function ListaClientes({ filas, hayMas, filtros, fuentes }: { filas: Fila
           {otras.map((f) => <option key={f} value={f}>{f}</option>)}
           {canales.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
+        <FiltrosPropios propiedades={propiedades} filtros={propios} onCambio={(f) => ir({}, f)} />
       </div>
       <div className="tabla" aria-busy={buscando}>
         <table>

@@ -10,6 +10,7 @@ import { Dato } from "./dato";
 import { diaYHora, enWhatsApp, ORIGENES, pesos, telefonoLegible, TIPOS } from "./formato";
 import { Historial } from "./historial";
 import { usePanel } from "./panel";
+import { DatosPropios } from "./propiedades";
 import { Espera, useTraer } from "./panel-lateral";
 import { desdeDetalle, ProductosPedido, type PedidoEditable } from "./productos-pedido";
 
@@ -92,6 +93,7 @@ export function FichaPedido({ id }: { id: string }) {
         </div>
         <Dato etiqueta="Dirección de envío" valor={c.direccion} guardar={guardar("direccion")} />
       </section>
+      <DatosPropios objeto="pedido" id={id} valores={c.propiedades} />
       <section>
         <h3>Historial de cambios</h3>
         <Historial objeto="pedido" id={id} />

@@ -4,6 +4,7 @@ import { loteDe, type Linea } from "./cotizador";
 import { ETIQUETAS, NOMBRES } from "./derivacion";
 import { cuitLegible, dniLegible } from "./documentos";
 import { ESTADOS } from "./estados";
+import { valorLegible, type Propiedad } from "./propiedades";
 import { telefonoLegible } from "./telefono";
 
 const zona = "America/Argentina/Buenos_Aires";
@@ -29,6 +30,8 @@ const CAMPOS: Record<string, [etiqueta: string, leer?: (v: unknown) => string]> 
   hasta: ["Vigente hasta", fecha], activo: ["Estado", (v) => (v ? "Se ofrece" : "No se ofrece")],
 };
 
+export const etiquetaDe = (campo: string) => (campo === "detalle" ? "Productos" : campo === "origen" ? "Por dónde entró" : CAMPOS[campo]?.[0] ?? campo);
+
 /** Qué se sumó, qué se quitó y qué cambió entre dos listas de productos. */
 export function difProductos(antes: Linea[], despues: Linea[]): string[] {
   const precio = (l: Linea) => pesos(l.precio) + (loteDe(l) > 1 ? ` cada ${loteDe(l)}` : "");
@@ -46,7 +49,9 @@ export function difProductos(antes: Linea[], despues: Linea[]): string[] {
 }
 
 export type CambioLegible = { etiqueta: string; anterior?: string; nuevo?: string; lineas?: string[] };
-export function leerCambio(c: Pick<Cambio, "campo" | "anterior" | "nuevo">): CambioLegible {
+export function leerCambio(c: Pick<Cambio, "campo" | "anterior" | "nuevo">, propiedades: Propiedad[] = []): CambioLegible {
+  const propia = propiedades.find((p) => c.campo === `propiedades.${p.nombre}`);
+  if (propia) return { etiqueta: propia.etiqueta, anterior: valorLegible(propia, c.anterior) || undefined, nuevo: valorLegible(propia, c.nuevo) || undefined };
   if (c.campo === "detalle") return { etiqueta: "Productos", lineas: difProductos((c.anterior ?? []) as Linea[], (c.nuevo ?? []) as Linea[]) };
   const [etiqueta, leer = String] = CAMPOS[c.campo] ?? [c.campo];
   const valor = (v: unknown) => (v === null || v === "" ? undefined : leer(v));
