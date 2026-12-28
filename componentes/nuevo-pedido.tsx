@@ -9,6 +9,7 @@ import { ENTREGAS } from "./ficha-pedido";
 import { nombreDe, TIPOS } from "./formato";
 import { usePanel } from "./panel";
 import { Espera, useTraer } from "./panel-lateral";
+import { CamposPropios, propiasDe } from "./propiedades";
 import { Elegir, ProductosPedido, totalDe, type PedidoEditable } from "./productos-pedido";
 
 export function NuevoPedido({ para }: { para: string | null }) {
@@ -49,7 +50,8 @@ function Campos({ cliente }: { cliente: FichaContacto }) {
       className="formulario"
       onSubmit={async (e) => {
         e.preventDefault();
-        const campos = Object.fromEntries(new FormData(e.currentTarget));
+        const f = new FormData(e.currentTarget);
+        const campos = { ...Object.fromEntries(f), propiedades: propiasDe(f) };
         setGuardando(true);
         const r = await hacer(() => crearPedido({ ...campos, contacto: cliente.id, tipo, productos }));
         setGuardando(false);
@@ -84,6 +86,7 @@ function Campos({ cliente }: { cliente: FichaContacto }) {
         <label>Total sin envío ($)<input name="total" inputMode="numeric" placeholder={suma ? suma.toLocaleString("es-AR") : ""} /><small>{suma ? "Vacío usa la suma de los productos" : ""}</small></label>
         <label>Costo de envío ($)<input name="costo_envio" inputMode="numeric" /></label>
       </div>
+      <CamposPropios objeto="pedido" />
       <button disabled={guardando} aria-busy={guardando}>Cargar pedido</button>
     </form>
   );

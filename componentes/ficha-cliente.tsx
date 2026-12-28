@@ -12,6 +12,7 @@ import { dia, diaYHora, enWhatsApp, nombreDe, ORIGENES, pesos, telefonoLegible }
 import { FUENTES } from "./fuentes";
 import { Historial } from "./historial";
 import { usePanel } from "./panel";
+import { DatosPropios } from "./propiedades";
 import { Espera, useTraer } from "./panel-lateral";
 
 type Datos = { ficha: FichaContacto; pedidos: Consulta[]; hechos: Hecho[]; charla: { rol: "cliente" | "ia"; texto: string; creado: string }[] };
@@ -68,6 +69,8 @@ export function FichaCliente({ id }: { id: string }) {
         </div>
         <Dato etiqueta="Notas" tipo="largo" valor={c.notas} guardar={guardar("notas")} />
       </section>
+
+      <DatosPropios objeto="cliente" id={id} valores={c.propiedades} />
 
       <section>
         <h3>Pedidos <small>{pedidos.length}</small></h3>

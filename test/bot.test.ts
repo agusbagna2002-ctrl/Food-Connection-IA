@@ -16,6 +16,10 @@ import { recibirFormulario } from "../src/formulario";
 import {
   anotar, borrarConsulta, borrarRubro, crearRubro, renombrarRubro, rubros, todosLosProductos, buscarContactos, cambiarCliente, cambiarEstado, consultasDe, deshacerMovimiento, historia, masVendidos, tablero, ventasPor, ventasPorMes,
 } from "../src/panel";
+import { cumple, DEL_SISTEMA, type Propiedad, type TipoPropiedad, type Valor } from "../src/propiedades";
+import {
+  archivarPropiedad, cambiarValor, crearPropiedad, editarPropiedad, NoValido, ordenarPropiedades, paraDescargar, propiedadesDe, validar, validarCarga,
+} from "../src/propiedades-base";
 import { recibirPedidoCatalogo } from "../src/pedido-catalogo";
 import { crearTablas, hayUsuarios, preparar } from "../src/preparacion";
 import { recibirPedidoWeb } from "../src/pedido-web";
@@ -45,7 +49,7 @@ let memoria: PGlite | undefined;
 
 beforeEach(async () => {
   const sql = (await readFile("sql/001_tablas.sql", "utf8")) + (await readFile("sql/002_catalogo_inicial.sql", "utf8"));
-  const todo = `drop table if exists cambios, rubros, actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
+  const todo = `drop table if exists propiedades, cambios, rubros, actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
   if (pool) await pool.query(todo);
   else await (memoria ??= new PGlite()).exec(todo);
   // PGlite no acepta varias sentencias juntas en query, y Postgres sí.
@@ -348,8 +352,8 @@ test("la IA guarda el mail y no lo vuelve a pedir", async () => {
 const NUEVAS = ["apellido", "dni", "cuit", "fuente"];
 test("una base en uso se pone al día sin perder nada", async () => {
   // Como estaba antes: sin las columnas ni la tabla nuevas.
-  await db.query("drop table cambios");
-  await db.query("drop table actividad");
+  await db.query("drop table propiedades, cambios, actividad");
+  for (const t of ["contactos", "consultas", "productos"]) await db.query(`alter table ${t} drop column propiedades`);
   await db.query("drop table rubros cascade");
   for (const c of NUEVAS) await db.query(`alter table contactos drop column ${c}`);
   await db.query("alter table contactos drop column tipo");
@@ -358,9 +362,9 @@ test("una base en uso se pone al día sin perder nada", async () => {
   await db.query("insert into consultas (contacto_id, categoria, responsable, resumen, total, origen, estado, confirmado_por, confirmado_en) select id, 'pedido', 'luca', 'Algo', 1520, 'manual', 'confirmada', 'Agus', now() from contactos");
   const [contactos, consultas, productos] = [await filas("contactos"), await filas("consultas"), await filas("productos")];
   await Promise.all([actualizarTablas(db), actualizarTablas(db)]);
-  expect(await filas("contactos")).toEqual(contactos.map((c) => ({ ...c, tipo: null, ...Object.fromEntries(NUEVAS.map((x) => [x, null])) })));
-  expect(await filas("consultas")).toEqual(consultas.map((c) => ({ ...c, tipo: null })));
-  expect(await filas("productos")).toEqual(productos);
+  expect(await filas("contactos")).toEqual(contactos.map((c) => ({ ...c, tipo: null, propiedades: {}, ...Object.fromEntries(NUEVAS.map((x) => [x, null])) })));
+  expect(await filas("consultas")).toEqual(consultas.map((c) => ({ ...c, tipo: null, propiedades: {} })));
+  expect(await filas("productos")).toEqual(productos.map((p) => ({ ...p, propiedades: {} })));
   expect(new Set(await rubros(db))).toEqual(new Set(productos.map((p) => p.rubro)));
   expect((await historia(db, contactos[0].id)).map((h) => h.tipo).sort()).toEqual(["alta", "estado", "pedido"]);
 });
@@ -542,14 +546,138 @@ test("historial: los productos y el cambio de nombre de un rubro", async () => {
   expect(await cambiosEn("producto", p.id)).toEqual([["rubro", rubro, "Otro nombre", "Agus", "panel"], ["transferencia", p.transferencia, 777, "Agus", "panel"]]);
 });
 
-test("historial: se suma a la base que ya está publicada", async () => {
+test("propiedades: se suman a la base que ya está publicada, sin tocar el historial", async () => {
   const contacto = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
-  await db.query("drop table cambios");
-  const antes = await filas("contactos");
+  await db.query("drop table propiedades");
+  for (const t of ["contactos", "consultas", "productos"]) await db.query(`alter table ${t} drop column propiedades`);
+  const [antes, cambios] = [await filas("contactos"), await filas("cambios")];
   await actualizarTablas(db);
-  expect(await filas("contactos")).toEqual(antes);
+  expect(await filas("contactos")).toEqual(antes.map((c) => ({ ...c, propiedades: {} })));
+  expect(await filas("cambios")).toEqual(cambios);
   await cambiar(db, "contactos", "id = $1", "notas = $2", [contacto, "Hola"], AGUS);
-  expect(await cambiosEn("cliente", contacto)).toEqual([["notas", null, "Hola", "Agus", "panel"]]);
+  expect(await cambiosEn("cliente", contacto)).toHaveLength(2);
+});
+
+const propiedad = async (tipo: TipoPropiedad, mas: object = {}) => {
+  const id = await crearPropiedad(db, { objeto: "cliente", etiqueta: "Dato", tipo, grupo: "", opciones: [], obligatoria: false, ...mas });
+  return (await Promise.all((["cliente", "pedido", "producto"] as const).map((o) => propiedadesDe(db, o, true)))).flat().find((p) => p.id === id)!;
+};
+
+test("propiedades: las del sistema son las columnas de cada tabla y sus nombres no se pueden usar", async () => {
+  const internas = ["id", "creado", "actualizado", "orden", "propiedades", "procesando_hasta", "pausado_hasta", "derivado_a", "aviso_enviado", "bsuid"];
+  for (const [objeto, tabla] of [["cliente", "contactos"], ["pedido", "consultas"], ["producto", "productos"]] as const) {
+    const { rows } = await db.query<{ c: string }>("select column_name as c from information_schema.columns where table_name = $1 and table_schema = 'public'", [tabla]);
+    expect(rows.map((x) => x.c).filter((c) => !internas.includes(c)).sort()).toEqual(DEL_SISTEMA[objeto].map(([n]) => n).sort());
+  }
+  await expect(propiedad("texto", { etiqueta: "Notas" })).rejects.toThrow("ya es una propiedad del sistema");
+  await expect(propiedad("texto", { etiqueta: "Notas", nombre: "Mis Notas" })).rejects.toBeInstanceOf(NoValido);
+  expect(await propiedad("texto", { etiqueta: "¿Cómo pagó?" })).toMatchObject({ nombre: "como_pago", grupo: "Otros datos", orden: 1 });
+  await expect(propiedad("fecha", { etiqueta: "Como pago" })).rejects.toThrow("Ya hay una propiedad");
+});
+
+test("propiedades: valida cada tipo", async () => {
+  const opciones = [{ valor: "a", etiqueta: "A" }, { valor: "b", etiqueta: "B" }, { valor: "c", etiqueta: "C", archivada: true }];
+  const de = (tipo: TipoPropiedad, mas = {}): Propiedad => ({ id: "1", objeto: "cliente", nombre: "x", etiqueta: "X", tipo, grupo: "", opciones, obligatoria: false, orden: 1, archivada: false, ...mas });
+  const bien: [TipoPropiedad, string, Valor | undefined][] = [
+    ["texto", " hola ", "hola"], ["numero", "1.234,5", 1234.5], ["numero", "-3", -3], ["moneda", "$ 12.500", 12500], ["moneda", "0", 0], ["fecha", "2027-01-31", "2027-01-31"],
+    ["si_no", "no", false], ["seleccion", "a", "a"], ["multiple", "b,a,b", ["b", "a"]], ["multiple", "", undefined],
+  ];
+  for (const [tipo, crudo, valor] of bien) expect(validar(de(tipo), crudo)).toEqual(valor);
+  const mal: [TipoPropiedad, unknown][] = [
+    ["texto", "x".repeat(301)], ["numero", "1.5"], ["numero", "doce"], ["moneda", "10,50"], ["moneda", "-5"], ["moneda", "3000000000"], ["fecha", "2027-02-31"], ["si_no", "quizás"],
+    ["seleccion", "z"], ["seleccion", "c"], ["multiple", "a,z"], ["texto", { a: 1 }],
+  ];
+  for (const [tipo, crudo] of mal) expect(() => validar(de(tipo), crudo), `${tipo} ${crudo}`).toThrow(NoValido);
+  expect(validar(de("multiple"), "a,c", ["c"])).toEqual(["a", "c"]); // una opción archivada queda si ya estaba
+  expect(() => validar(de("texto", { obligatoria: true }), " ")).toThrow("es obligatorio");
+});
+
+test("propiedades: editar, ordenar y archivar no toca lo cargado", async () => {
+  const p = await propiedad("seleccion", { etiqueta: "Zona", opciones: [{ etiqueta: "Norte" }, { etiqueta: "Sur" }] });
+  expect(p.opciones).toEqual([{ valor: "norte", etiqueta: "Norte" }, { valor: "sur", etiqueta: "Sur" }]);
+  const ana = (await guardarContacto(db, { nombre: "Ana", telefono: "549111", propiedades: { zona: "norte" } }, "manual")).id;
+  const datos = { etiqueta: "Zona de envío", grupo: "Envíos", obligatoria: true };
+  await expect(editarPropiedad(db, p.id, { ...datos, opciones: [{ valor: "norte", etiqueta: "Norte" }] })).rejects.toBeInstanceOf(NoValido); // no se puede borrar una opción
+  await editarPropiedad(db, p.id, { ...datos, nombre: "otro", tipo: "texto", opciones: [{ valor: "norte", etiqueta: "Zona norte", archivada: true }, { valor: "sur", etiqueta: "Sur" }, { etiqueta: "Norte" }] });
+  expect((await propiedadesDe(db, "cliente"))[0]).toMatchObject({
+    nombre: "zona", tipo: "seleccion", etiqueta: "Zona de envío", obligatoria: true, opciones: [{ valor: "norte", etiqueta: "Zona norte", archivada: true }, { valor: "sur" }, { valor: "norte_2" }],
+  });
+  const q = await propiedad("texto", { etiqueta: "Barrio" });
+  await ordenarPropiedades(db, "cliente", [q.id, p.id]);
+  expect((await propiedadesDe(db, "cliente")).map((x) => x.nombre)).toEqual(["barrio", "zona"]);
+  await archivarPropiedad(db, p.id, true);
+  expect((await propiedadesDe(db, "cliente")).map((x) => x.nombre)).toEqual(["barrio"]);
+  await expect(cambiarValor(db, "cliente", ana, "zona", "sur", AGUS)).rejects.toBeInstanceOf(NoValido);
+  expect((await filas("contactos"))[0].propiedades).toEqual({ zona: "norte" });
+});
+
+test("propiedades: guarda el valor y lo registra en el historial", async () => {
+  await propiedad("multiple", { etiqueta: "Gustos", opciones: [{ etiqueta: "Dulce" }, { etiqueta: "Salado" }] });
+  await propiedad("moneda", { etiqueta: "Tope" });
+  const ana = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
+  await cambiarValor(db, "cliente", ana, "gustos", "dulce", AGUS);
+  await cambiarValor(db, "cliente", ana, "tope", "5.000", AGUS);
+  await cambiarValor(db, "cliente", ana, "gustos", "dulce", AGUS); // igual: no se registra
+  await cambiarValor(db, "cliente", ana, "gustos", "", AGUS);
+  expect((await filas("contactos"))[0].propiedades).toEqual({ tope: 5000 });
+  expect((await cambiosEn("cliente", ana)).slice(0, -1)).toEqual([
+    ["propiedades.gustos", ["dulce"], null, "Agus", "panel"], ["propiedades.tope", null, 5000, "Agus", "panel"], ["propiedades.gustos", null, ["dulce"], "Agus", "panel"],
+  ]);
+  expect(leerCambio((await cambiosDe(db, "cliente", ana))[0]!, await propiedadesDe(db, "cliente"))).toEqual({ etiqueta: "Gustos", anterior: "Dulce", nuevo: undefined });
+});
+
+test("propiedades: lo obligatorio se exige solo en la carga manual", async () => {
+  for (const objeto of ["cliente", "pedido"]) await propiedad("texto", { objeto, etiqueta: "Barrio", obligatoria: true });
+  await expect(validarCarga(db, "cliente", {})).rejects.toThrow('"Barrio" es obligatorio.');
+  expect(await validarCarga(db, "cliente", { barrio: "Boedo", inventada: "x" })).toEqual({ barrio: "Boedo" });
+  expect((await importarContactos(db, "Nombre;Celular\nAna;11 1234-5678")).nuevos).toBe(1);
+  const { id: contacto } = (await filas("contactos"))[0];
+  await crearConsulta(db, { contacto, categoria: "pedido", responsable: "luca", resumen: "x", origen: "whatsapp" });
+  expect((await recibirPedidoWeb({ nombre: "Beto", telefono: "1144445555", email: "", fecha: "", entrega: "retiro", comentarios: "", medio_pago: "efectivo", items: [{ id: (await leerCatalogo(db)).find((p) => !p.lote)!.id, cantidad: 1 }] }, { db })).ok).toBe(true);
+  expect(await filas("consultas")).toMatchObject([{ propiedades: {} }, { propiedades: {} }]);
+  // La IA no las ve: ni el catálogo ni la ficha que recibe las traen.
+  expect(Object.keys((await leerCatalogo(db))[0]!)).not.toContain("propiedades");
+});
+
+test("propiedades: cargar a mano un cliente que ya estaba completa lo que falta sin pisar", async () => {
+  const ana = (await guardarContacto(db, { nombre: "Ana", telefono: "549111", propiedades: { a: "vieja" } }, "manual")).id;
+  expect(await guardarContacto(db, { nombre: "Ana", telefono: "549111", propiedades: { a: "nueva", b: 1 } }, "manual")).toEqual({ id: ana, nuevo: false });
+  expect((await filas("contactos"))[0].propiedades).toEqual({ a: "vieja", b: 1 });
+});
+
+test("propiedades: filtran igual en el servidor y en la pantalla", async () => {
+  const opciones = [{ etiqueta: "Norte" }, { etiqueta: "Sur" }];
+  await propiedad("texto", { etiqueta: "Barrio" });
+  await propiedad("numero", { etiqueta: "Puntos" });
+  await propiedad("fecha", { etiqueta: "Alta comercial" });
+  await propiedad("si_no", { etiqueta: "Frecuente" });
+  await propiedad("seleccion", { etiqueta: "Zona", opciones });
+  await propiedad("multiple", { etiqueta: "Zonas", opciones });
+  const valores: Record<string, Valor>[] = [
+    { barrio: "Núñez 100%", puntos: 9, alta_comercial: "2026-12-01", frecuente: true, zona: "norte", zonas: ["norte", "sur"] },
+    { barrio: "Boedo", puntos: 10.5, alta_comercial: "2026-12-31", frecuente: false, zona: "sur", zonas: ["sur"] },
+    {},
+  ];
+  for (const [i, propiedades] of valores.entries()) await guardarContacto(db, { nombre: String(i), telefono: `54911${i}`, propiedades }, "manual");
+  const propiedades = await propiedadesDe(db, "cliente");
+  const casos: [string, string, number[]][] = [
+    ["barrio", "nunez", [0]], ["barrio", "%", [0]], ["barrio", "-", [2]], ["puntos", "10..", [1]], ["puntos", "..9", [0]], ["puntos", "9..10,5", [0, 1]], ["puntos", "x..", [0, 1, 2]],
+    ["alta_comercial", "2026-12-02..2026-12-31", [1]], ["alta_comercial", "..2026-12-01", [0]], ["frecuente", "no", [1]], ["frecuente", "si", [0]], ["frecuente", "-", [2]],
+    ["zona", "sur", [1]], ["zona", "-", [2]], ["zonas", "sur", [0, 1]], ["zonas", "norte", [0]], ["zonas", "-", [2]], ["zona", "' or 1=1", []],
+  ];
+  for (const [nombre, filtro, quienes] of casos) {
+    const enBase = (await buscarContactos(db, "", "", 1, "", { propiedades, filtros: { [nombre]: filtro } })).map((c) => Number(c.nombre)).sort();
+    const p = propiedades.find((x) => x.nombre === nombre)!;
+    const enPantalla = valores.flatMap((v, i) => (cumple(p, v[nombre], filtro) ? [i] : []));
+    expect([nombre, filtro, enBase, enPantalla]).toEqual([nombre, filtro, quienes, quienes]);
+  }
+});
+
+test("propiedades: en la descarga va una columna por cada una, con nombres legibles", async () => {
+  const zonas = await propiedad("multiple", { etiqueta: "Zonas", opciones: [{ etiqueta: "Norte" }, { etiqueta: "Sur" }] });
+  const tope = await propiedad("moneda", { etiqueta: "Tope" });
+  const csv = aCsv(paraDescargar([zonas, tope], [{ id: 1, propiedades: {} }, { id: 2, propiedades: { zonas: ["norte", "sur"], tope: 5000, archivada: "x" } }]));
+  expect(csv.replace("\uFEFF", "").split("\r\n")).toEqual(["id,zonas,tope", "1,,", '2,"Norte, Sur",5000']);
 });
 
 test("nadie escribe en pedidos, clientes o productos sin dejar registro", async () => {

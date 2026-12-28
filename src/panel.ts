@@ -3,18 +3,20 @@ import type { Base, Entrega, Tipo } from "./base";
 import { cambiar, conRegistro, type Quien } from "./cambios";
 import type { Linea } from "./cotizador";
 import type { Estado } from "./estados";
+import type { Filtros, Propiedad, Valores } from "./propiedades";
+import { filtrarPor } from "./propiedades-base";
 import { plano } from "./texto";
 
 export type Consulta = {
   id: string; contacto_id: string; contacto: string; telefono: string | null; email: string | null; categoria: string; responsable: string; resumen: string; tipo: Tipo | null; empresa: string | null;
   fecha_evento: string | null; personas: number | null; medio_pago: string | null; detalle: Linea[] | null; total: number | null;
   entrega: Entrega | null; horario: string | null; direccion: string | null; costo_envio: number | null;
-  origen: string; estado: Estado; creado: Date; confirmado_por: string | null; confirmado_en: Date | null;
+  origen: string; estado: Estado; creado: Date; confirmado_por: string | null; confirmado_en: Date | null; propiedades: Valores;
 };
 const desdeElPanel = (autor: string): Quien => ({ autor, origen: "panel" });
 const NOMBRE = "coalesce(nullif(concat_ws(' ', c.nombre, c.apellido), ''), c.nombre_whatsapp, c.telefono, c.email, 'Sin nombre')";
 const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen, coalesce(q.tipo, c.tipo) as tipo, c.empresa,
-  q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.entrega, q.horario, q.direccion, q.costo_envio, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en
+  q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.entrega, q.horario, q.direccion, q.costo_envio, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en, q.propiedades
   from consultas q join contactos c on c.id = q.contacto_id`;
 
 const CREADA = "(q.creado at time zone 'America/Argentina/Buenos_Aires')::date";
@@ -95,25 +97,28 @@ export const historia = async (db: Base, contacto: string): Promise<Hecho[]> =>
 
 export type FichaContacto = {
   id: string; nombre: string | null; apellido: string | null; dni: string | null; cuit: string | null; fuente: string | null; nombre_whatsapp: string | null; telefono: string | null; email: string | null; empresa: string | null;
-  notas: string | null; tipo: Tipo | null; origen: string; creado: Date; pausado: boolean;
+  notas: string | null; tipo: Tipo | null; origen: string; creado: Date; pausado: boolean; propiedades: Valores;
 };
 export const verFicha = async (db: Base, id: string): Promise<FichaContacto | undefined> =>
   (await db.query<FichaContacto>(
-    `select id::text, nombre, apellido, dni, cuit, fuente, nombre_whatsapp, telefono, email, empresa, notas, tipo, origen, creado, coalesce(pausado_hasta > now(), false) as pausado
+    `select id::text, nombre, apellido, dni, cuit, fuente, nombre_whatsapp, telefono, email, empresa, notas, tipo, origen, creado, propiedades, coalesce(pausado_hasta > now(), false) as pausado
      from contactos where id = $1`, [id])).rows[0];
 
 export type FilaContacto = { id: string; nombre: string; tipo: Tipo | null; telefono: string | null; email: string | null; empresa: string | null; origen: string; fuente: string | null; consultas: number; comprado: number };
 export const POR_PAGINA = 50;
-export const buscarContactos = async (db: Base, texto: string, origen: string, pagina: number, tipo = ""): Promise<FilaContacto[]> =>
-  (await db.query<FilaContacto>(
+export const buscarContactos = async (db: Base, texto: string, origen: string, pagina: number, tipo = "",
+  propias: { propiedades: Propiedad[]; filtros: Filtros } = { propiedades: [], filtros: {} }): Promise<FilaContacto[]> => {
+  const valores: unknown[] = [plano(texto).replace(/[\\%_]/g, "\\$&"), texto.replace(/\D/g, ""), origen, (pagina - 1) * POR_PAGINA, tipo];
+  const extra = filtrarPor(propias.propiedades, propias.filtros, "c.propiedades", valores);
+  return (await db.query<FilaContacto>(
     `select c.id::text, ${NOMBRE} as nombre, c.telefono, c.email, c.empresa, c.tipo, c.origen, c.fuente, count(q.id)::int as consultas,
        coalesce(sum(q.total) filter (where q.estado in ('confirmada', 'entregada')), 0)::float8 as comprado
      from contactos c left join consultas q on q.contacto_id = c.id
      where ($1 = '' or lower(translate(concat_ws(' ', c.nombre, c.apellido, c.nombre_whatsapp, c.telefono, c.email, c.empresa), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')) like '%' || $1 || '%'
             or ($2 <> '' and concat_ws(' ', c.telefono, c.dni, c.cuit) like '%' || $2 || '%'))
-       and ($3 = '' or c.origen = $3 or lower(c.fuente) = lower($3)) and ($5 = '' or c.tipo = $5)
-     group by c.id order by c.id desc limit ${POR_PAGINA + 1} offset $4::int`,
-    [plano(texto).replace(/[\\%_]/g, "\\$&"), texto.replace(/\D/g, ""), origen, (pagina - 1) * POR_PAGINA, tipo])).rows;
+       and ($3 = '' or c.origen = $3 or lower(c.fuente) = lower($3)) and ($5 = '' or c.tipo = $5)${extra}
+     group by c.id order by c.id desc limit ${POR_PAGINA + 1} offset $4::int`, valores)).rows;
+};
 
 /** Los orígenes que ya cargó el equipo, para sugerirlos y filtrar. */
 export const fuentes = async (db: Base): Promise<string[]> =>
@@ -151,9 +156,9 @@ export const masVendidos = async (db: Base): Promise<Vendido[]> =>
 
 export type FilaProducto = {
   id: string; rubro: string; nombre: string; incluye: string | null; personas: number | null; unidad: string | null; lote: number | null;
-  efectivo: number | null; transferencia: number | null; hasta: string | null; activo: boolean; orden: number;
+  efectivo: number | null; transferencia: number | null; hasta: string | null; activo: boolean; orden: number; propiedades: Valores;
 };
-const PRODUCTO = "select id, rubro, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo, orden from productos";
+const PRODUCTO = "select id, rubro, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo, orden, propiedades from productos";
 export const todosLosProductos = async (db: Base): Promise<FilaProducto[]> =>
   (await db.query<FilaProducto>(`${PRODUCTO} order by activo desc, orden, nombre`)).rows;
 export const verProducto = async (db: Base, id: string): Promise<FilaProducto | undefined> =>

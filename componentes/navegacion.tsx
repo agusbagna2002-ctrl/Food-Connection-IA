@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { BuscarCliente } from "./buscar-cliente";
 import { usePanel } from "./panel";
 
-const PAGINAS = [["/", "Pedidos"], ["/contactos", "Clientes"], ["/productos", "Productos"], ["/ventas", "Ventas"], ["/equipo", "Equipo"]] as const;
+const PAGINAS = [["/", "Pedidos"], ["/contactos", "Clientes"], ["/productos", "Productos"], ["/ventas", "Ventas"], ["/propiedades", "Propiedades"], ["/equipo", "Equipo"]] as const;
 
 export function Navegacion() {
   const ruta = usePathname();

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { deshacer, moverConsulta, type Respuesta } from "@/app/acciones";
 import { ESTADOS, type Estado } from "@/src/estados";
 
-type Destino = { pedido?: string; cliente?: string; producto?: string; rubro?: string; nuevo?: "pedido" | "cliente" | "producto" | "persona"; para?: string; asociar?: string; luego?: "pedido" };
+type Destino = { pedido?: string; cliente?: string; producto?: string; rubro?: string; propiedad?: string; de?: string; nuevo?: "pedido" | "cliente" | "producto" | "persona" | "propiedad"; para?: string; asociar?: string; luego?: "pedido" };
 type Pregunta = { titulo: string; texto: string; boton: string; /** Corre con el diálogo abierto: se cierra recién cuando el servidor confirmó. */ accion(elegido: string): Promise<boolean>;
   /** Algo que hay que elegir antes de aceptar. */ elegir?: { etiqueta: string; opciones: Record<string, string> };
 };
@@ -28,7 +28,7 @@ type Panel = {
 const Contexto = createContext<Panel | null>(null);
 export const usePanel = () => useContext(Contexto)!;
 
-const CLAVES = ["pedido", "cliente", "nuevo", "para", "asociar", "luego", "producto", "rubro"];
+const CLAVES = ["pedido", "cliente", "nuevo", "para", "asociar", "luego", "producto", "rubro", "propiedad"];
 const VENDIDO: Estado[] = ["confirmada", "entregada"];
 
 export function rutaDe(d: Destino, actual = ""): string {

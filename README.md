@@ -107,6 +107,14 @@ Cada dato que cambia en un pedido, un cliente o un producto queda en la tabla `c
 
 La tabla `actividad` sigue aparte: tiene las notas y los cambios de etapa que hizo una persona, y de ahí sale "Deshacer".
 
+## Propiedades
+
+En la pantalla Propiedades el equipo suma datos propios a clientes, pedidos y productos. Las definiciones van en la tabla `propiedades` y los valores en la columna JSONB `propiedades` de cada tabla, con el nombre interno como clave.
+
+- El nombre interno y el tipo no cambian después de crearla. Archivar una propiedad o una opción la oculta y conserva lo cargado.
+- Lo obligatorio se exige solo al cargar a mano (`validarCarga`). Lo que entra por WhatsApp, la web o una planilla nunca se frena.
+- La IA no las lee ni las escribe.
+
 ## Pruebas
 
 `npm test` corre con una base en memoria, sin llamar a Meta ni a Claude. `npm run tipos` revisa los tipos.

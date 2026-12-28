@@ -3,27 +3,31 @@
 import { useState, type FormEvent } from "react";
 import { agregarRubro, cambiarRubro, eliminarRubro } from "@/app/acciones";
 import type { FilaProducto } from "@/src/panel";
+import { cumpleTodo, type Filtros, type Propiedad } from "@/src/propiedades";
 import { useBorrarProducto } from "./ficha-producto";
 import { dia, pesos, plano } from "./formato";
+import { FiltrosPropios } from "./propiedades";
 import { usePanel } from "./panel";
 
 const productos = (n: number) => (n === 1 ? "1 producto" : `${n} productos`);
 const BORRAR = "borrar:"; // no puede ser un rubro: los rubros van con "a:" adelante
 
-export function ListaProductos({ lista, rubros, hoy }: { lista: FilaProducto[]; rubros: string[]; hoy: string }) {
+export function ListaProductos({ lista, rubros, propiedades, hoy }: { lista: FilaProducto[]; propiedades: Propiedad[]; rubros: string[]; hoy: string }) {
   const { abrir } = usePanel();
   const [texto, setTexto] = useState("");
   const [estado, setEstado] = useState("");
+  const [propios, setPropios] = useState<Filtros>({});
   const [agregando, setAgregando] = useState(false);
   const palabras = plano(texto).split(/\s+/).filter(Boolean);
   const situacion = (p: FilaProducto) =>
     !p.activo ? "No se ofrece" : p.hasta !== null && p.hasta < hoy ? "Vencido" : p.efectivo === null && p.transferencia === null ? "Falta el precio" : "";
   const visibles = lista.filter((p) => {
     if (estado && (estado === "Se ofrece" ? ["No se ofrece", "Vencido"].includes(situacion(p)) : situacion(p) !== estado)) return false;
+    if (!cumpleTodo(propiedades, p.propiedades, propios)) return false;
     const t = palabras.length ? plano(`${p.nombre} ${p.rubro} ${p.incluye ?? ""}`) : "";
     return palabras.every((x) => t.includes(x));
   });
-  const filtra = Boolean(texto || estado);
+  const filtra = Boolean(texto || estado || Object.keys(propios).length);
   const grupos = rubros.map((r) => ({ rubro: r, visibles: visibles.filter((p) => p.rubro === r) })).filter((g) => !filtra || g.visibles.length);
 
   return (
@@ -42,6 +46,7 @@ export function ListaProductos({ lista, rubros, hoy }: { lista: FilaProducto[]; 
           <option value="">Todos los estados</option>
           {["Se ofrece", "No se ofrece", "Vencido", "Falta el precio"].map((e) => <option key={e}>{e}</option>)}
         </select>
+        <FiltrosPropios propiedades={propiedades} filtros={propios} onCambio={setPropios} />
       </div>
       {agregando && <NombreRubro etiqueta="Nombre del rubro nuevo" boton="Agregar rubro" guardar={agregarRubro} listo="Rubro agregado al final de la lista." alTerminar={() => setAgregando(false)} />}
       {grupos.map((g) => (

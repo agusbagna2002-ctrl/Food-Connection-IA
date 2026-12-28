@@ -51,12 +51,30 @@ create table if not exists cambios (
 create index if not exists cambios_contacto on cambios (contacto_id, id) where contacto_id is not null;
 create index if not exists cambios_consulta on cambios (consulta_id, id) where consulta_id is not null;
 create index if not exists cambios_producto on cambios (producto_id, id) where producto_id is not null;
+
+create table if not exists propiedades (
+  id bigint generated always as identity primary key,
+  objeto text not null check (objeto in ('cliente', 'pedido', 'producto')),
+  nombre text not null,          -- interno: es la clave en la columna "propiedades" de cada tabla y no cambia nunca
+  etiqueta text not null,
+  tipo text not null check (tipo in ('texto', 'largo', 'numero', 'moneda', 'fecha', 'si_no', 'seleccion', 'multiple')),
+  grupo text not null,
+  opciones jsonb not null default '[]', -- valor, etiqueta y si está archivada
+  obligatoria boolean not null default false,
+  orden integer not null,
+  archivada boolean not null default false,
+  creado timestamptz not null default now(),
+  unique (objeto, nombre)
+);
+alter table contactos add column if not exists propiedades jsonb not null default '{}';
+alter table consultas add column if not exists propiedades jsonb not null default '{}';
+alter table productos add column if not exists propiedades jsonb not null default '{}';
 `;
 
 /** Pone al día una base ya creada. Si todavía no hay tablas no hace nada: las crea /preparar. */
 export async function actualizarTablas(db: Base): Promise<void> {
   const { rows } = await db.query<{ creada: boolean; al_dia: boolean }>(
-    "select to_regclass('contactos') is not null as creada, to_regclass('cambios') is not null as al_dia");
+    "select to_regclass('contactos') is not null as creada, to_regclass('propiedades') is not null as al_dia");
   if (!rows[0]!.creada || rows[0]!.al_dia) return;
   // Postgres corre todo este texto como una sola transacción. El candado evita que dos servidores lo hagan a la vez.
   await db.query(`select pg_advisory_xact_lock(731001); ${CAMBIOS}`);

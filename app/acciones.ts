@@ -5,11 +5,12 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { crearConsulta, type Pedido } from "@/src/base";
-import { cambiar, cargar, type Quien } from "@/src/cambios";
+import { cambiar, cargar, OBJETOS, type Objeto, type Quien } from "@/src/cambios";
 import { guardarContacto, importarContactos, leerArchivo, type Importacion } from "@/src/contactos";
 import { CATEGORIAS, NOMBRES, REPARTO, type Responsable } from "@/src/derivacion";
 import { anotar, borrarConsulta, borrarRubro, cambiarCliente, cambiarEstado, crearRubro, deshacerMovimiento, renombrarRubro, type SusProductos } from "@/src/panel";
 import { ESTADOS, type Estado } from "@/src/estados";
+import { archivarPropiedad, cambiarValor, crearPropiedad, editarPropiedad, NoValido, ordenarPropiedades, validarCarga } from "@/src/propiedades-base";
 import { recibirPedidoWeb, type ResultadoWeb } from "@/src/pedido-web";
 import { avisos, base } from "@/src/servicios";
 import { COOKIE, exigirUsuario, opcionesCookie } from "@/src/sesion";
@@ -31,6 +32,19 @@ const id = z.string().regex(/^\d+$/);
 
 const desdeElPanel = (usuario: { nombre: string }): Quien => ({ autor: usuario.nombre, origen: "panel" });
 const primerError = (e: z.ZodError) => e.issues[0]?.message ?? "Revisá los datos.";
+/** Corre algo que puede encontrar un dato mal cargado, y lo devuelve como un aviso. */
+async function revisando<T>(accion: () => Promise<T>): Promise<{ error: string } | { error?: undefined; valor: T }> {
+  try {
+    return { valor: await accion() };
+  } catch (e) {
+    if (e instanceof NoValido) return { error: e.message };
+    throw e;
+  }
+}
+/** Las propiedades que mandó un formulario de carga. */
+const Propias = z.record(z.string().max(60), z.string().max(8000)).optional().catch(undefined);
+const propiasDe = (objeto: Objeto, datos: unknown) =>
+  revisando(() => validarCarga(base(), objeto, Propias.parse((datos as { propiedades?: unknown } | null)?.propiedades)));
 const repetido = (e: unknown) => (e as { code?: string }).code === "23505";
 
 export async function entrar(_: Aviso, f: FormData): Promise<Aviso> {
@@ -108,7 +122,9 @@ export async function crearContacto(datos: unknown): Promise<Respuesta<{ id: str
   const r = Contacto.partial().required({ nombre: true, telefono: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const limpio = Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, v ?? undefined]));
-  const guardado = await guardarContacto(base(), limpio, "manual", usuario.nombre);
+  const propias = await propiasDe("cliente", datos);
+  if (propias.error !== undefined) return propias;
+  const guardado = await guardarContacto(base(), { ...limpio, propiedades: propias.valor }, "manual", usuario.nombre);
   refrescar();
   return guardado;
 }
@@ -220,8 +236,10 @@ export async function crearPedido(datos: unknown): Promise<Respuesta<{ id: strin
   const pedido = armarPedido(productos);
   if (!d.resumen && !pedido) return { error: "Elegí algún producto o escribí qué necesita." };
   if (pedido && pedido.total > TOPE) return { error: MUY_ALTO };
+  const propias = await propiasDe("pedido", datos);
+  if (propias.error !== undefined) return propias;
   const nuevo = await crearConsulta(base(), {
-    ...d, responsable: d.responsable ?? REPARTO[d.categoria], origen: "manual", autor: usuario.nombre, total, pedido: pedido && { ...pedido, total: total ?? pedido.total },
+    ...d, propiedades: propias.valor, responsable: d.responsable ?? REPARTO[d.categoria], origen: "manual", autor: usuario.nombre, total, pedido: pedido && { ...pedido, total: total ?? pedido.total },
   });
   refrescar();
   return { id: nuevo };
@@ -278,13 +296,15 @@ export async function crearProducto(datos: unknown): Promise<Respuesta<{ id: str
   const usuario = await exigirUsuario();
   const r = Producto.omit({ activo: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
+  const propias = await propiasDe("producto", datos);
+  if (propias.error !== undefined) return propias;
   const d = r.data;
   const nuevo = `${plano(d.nombre).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}-${Date.now().toString(36)}`;
   try {
     await cargar(base(), "productos",
-      `insert into productos (id, nombre, rubro, incluye, unidad, hasta, personas, lote, efectivo, transferencia)
-       values ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10)`,
-      [nuevo, d.nombre, d.rubro, d.incluye, d.unidad, d.hasta, d.personas, d.lote, d.efectivo, d.transferencia], desdeElPanel(usuario));
+      `insert into productos (id, nombre, rubro, incluye, unidad, hasta, personas, lote, efectivo, transferencia, propiedades)
+       values ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10, $11::jsonb)`,
+      [nuevo, d.nombre, d.rubro, d.incluye, d.unidad, d.hasta, d.personas, d.lote, d.efectivo, d.transferencia, JSON.stringify(propias.valor)], desdeElPanel(usuario));
   } catch (e) {
     if (sinRubro(e)) return { error: YA_NO };
     throw e;
@@ -347,6 +367,50 @@ export async function eliminarRubro(nombre: string, productos: SusProductos): Pr
     if (sinRubro(e)) return { error: "Los rubros cambiaron mientras tanto y no se borró nada. Recargá la página y probá de nuevo." };
     throw e;
   }
+  refrescar();
+  return {};
+}
+
+// ---- Propiedades ----
+
+const objetoValido = z.enum(Object.keys(OBJETOS) as [Objeto, ...Objeto[]]);
+
+/** Cambia una propiedad creada por el equipo en un cliente, un pedido o un producto. */
+export async function cambiarPropia(objeto: Objeto, de: string, nombre: string, valor: string): Promise<Respuesta> {
+  const usuario = await exigirUsuario();
+  const cual = objetoValido.parse(objeto);
+  const suId = cual === "producto" ? idProducto.parse(de) : id.parse(de);
+  const r = await revisando(() => cambiarValor(base(), cual, suId, nombre, valor, desdeElPanel(usuario)));
+  if (r.error === undefined) refrescar();
+  return r.error === undefined ? {} : r;
+}
+
+export async function agregarPropiedad(datos: unknown): Promise<Respuesta<{ id: string }>> {
+  await exigirUsuario();
+  const r = await revisando(() => crearPropiedad(base(), datos));
+  if (r.error !== undefined) return r;
+  refrescar();
+  return { id: r.valor };
+}
+
+export async function cambiarPropiedad(propiedad: string, datos: unknown): Promise<Respuesta> {
+  await exigirUsuario();
+  const r = await revisando(() => editarPropiedad(base(), id.parse(propiedad), datos));
+  if (r.error !== undefined) return r;
+  refrescar();
+  return {};
+}
+
+export async function archivar(propiedad: string, archivada: boolean): Promise<Respuesta> {
+  await exigirUsuario();
+  await archivarPropiedad(base(), id.parse(propiedad), z.boolean().parse(archivada));
+  refrescar();
+  return {};
+}
+
+export async function ordenar(objeto: Objeto, ids: string[]): Promise<Respuesta> {
+  await exigirUsuario();
+  await ordenarPropiedades(base(), objetoValido.parse(objeto), z.array(id).max(1000).parse(ids));
   refrescar();
   return {};
 }
