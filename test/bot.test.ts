@@ -1,11 +1,13 @@
 import { createHmac } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import Anthropic from "@anthropic-ai/sdk";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { beforeEach, expect, test, vi } from "vitest";
 import { actualizarTablas } from "../src/actualizaciones";
-import { type Base, crearConsulta } from "../src/base";
+import { type Base, completarDatos, crearConsulta } from "../src/base";
+import { leerCambio } from "../src/cambio-legible";
+import { cambiar, cambiosDe, cargar } from "../src/cambios";
 import { hoyEnArgentina, leerCatalogo } from "../src/catalogo";
 import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/contactos";
 import { categoriaDeAsunto, tiposDePedido } from "../src/derivacion";
@@ -43,7 +45,7 @@ let memoria: PGlite | undefined;
 
 beforeEach(async () => {
   const sql = (await readFile("sql/001_tablas.sql", "utf8")) + (await readFile("sql/002_catalogo_inicial.sql", "utf8"));
-  const todo = `drop table if exists rubros, actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
+  const todo = `drop table if exists cambios, rubros, actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
   if (pool) await pool.query(todo);
   else await (memoria ??= new PGlite()).exec(todo);
   // PGlite no acepta varias sentencias juntas en query, y Postgres sí.
@@ -346,6 +348,7 @@ test("la IA guarda el mail y no lo vuelve a pedir", async () => {
 const NUEVAS = ["apellido", "dni", "cuit", "fuente"];
 test("una base en uso se pone al día sin perder nada", async () => {
   // Como estaba antes: sin las columnas ni la tabla nuevas.
+  await db.query("drop table cambios");
   await db.query("drop table actividad");
   await db.query("drop table rubros cascade");
   for (const c of NUEVAS) await db.query(`alter table contactos drop column ${c}`);
@@ -373,9 +376,9 @@ test("mover, deshacer, cambiar de cliente y eliminar un pedido", async () => {
   const m = await cambiarEstado(db, id, "perdida", "Nico");
   expect(await cambiarEstado(db, id, "perdida", "Nico")).toBeUndefined(); // ya estaba ahí
   expect((await tablero(db))[0]).toMatchObject({ estado: "perdida", confirmado_por: null });
-  expect(await deshacerMovimiento(db, m!)).toBe(true);
+  expect(await deshacerMovimiento(db, m!, "Luca")).toBe(true);
   expect((await tablero(db))[0]).toMatchObject({ estado: "confirmada", confirmado_por: "Luca", confirmado_en: new Date("2026-12-01T12:00:00Z") });
-  expect(await deshacerMovimiento(db, m!)).toBe(false);
+  expect(await deshacerMovimiento(db, m!, "Luca")).toBe(false);
   expect(await ventasPor(db, "tipo")).toEqual([{ clave: "empresa", pedidos: 1, vendido: 1500 }]);
 
   await anotar(db, { contacto: beto, tipo: "nota", autor: "Agus", texto: "Llamar" });
@@ -408,17 +411,17 @@ test("rubros: agregar, renombrar y eliminar sin perder productos", async () => {
   expect(await crearRubro(db, "Desayunos")).toBe(true);
   expect(await crearRubro(db, "desayunos")).toBe(false);
   expect((await rubros(db)).at(-1)).toBe("Desayunos");
-  expect(await renombrarRubro(db, uno, dos.toUpperCase())).toBe(false);
-  expect(await renombrarRubro(db, uno, "Otro nombre")).toBe(true);
+  expect(await renombrarRubro(db, uno, dos.toUpperCase(), "Agus")).toBe(false);
+  expect(await renombrarRubro(db, uno, "Otro nombre", "Agus")).toBe(true);
   expect(await de("Otro nombre")).toBe(enUno);
-  await expect(borrarRubro(db, "Otro nombre", null)).rejects.toMatchObject({ code: "23503" }); // tiene productos
-  await expect(borrarRubro(db, "Otro nombre", { pasarA: "No existe" })).rejects.toMatchObject({ code: "23503" });
+  await expect(borrarRubro(db, "Otro nombre", null, "Agus")).rejects.toMatchObject({ code: "23503" }); // tiene productos
+  await expect(borrarRubro(db, "Otro nombre", { pasarA: "No existe" }, "Agus")).rejects.toMatchObject({ code: "23503" });
   expect(await de("Otro nombre")).toBe(enUno);
-  await borrarRubro(db, "Otro nombre", { pasarA: dos });
+  await borrarRubro(db, "Otro nombre", { pasarA: dos }, "Agus");
   expect(await de(dos)).toBe(enUno + enDos);
-  await borrarRubro(db, "Desayunos", null);
+  await borrarRubro(db, "Desayunos", null, "Agus");
   expect(await filas("productos")).toHaveLength(total);
-  await borrarRubro(db, dos, "eliminar");
+  await borrarRubro(db, dos, "eliminar", "Agus");
   expect(await filas("productos")).toHaveLength(total - enUno - enDos);
   // Volver a preparar la base no trae de vuelta lo eliminado.
   await crearTablas(db);
@@ -465,6 +468,102 @@ test("alergias y reclamos no son tipos de pedido, pero los que hay conservan el 
   expect(Object.keys(tiposDePedido())).not.toEqual(expect.arrayContaining(["reclamo"]));
   expect(tiposDePedido()).not.toHaveProperty("alergia_o_celiaquia");
   expect(tiposDePedido("reclamo")).toMatchObject({ reclamo: "Reclamo", pedido: "Pedido", comprobante_o_pago: "Pago o comprobante" });
+});
+
+const AGUS = { autor: "Agus", origen: "panel" } as const;
+const cambiosEn = async (objeto: "cliente" | "pedido" | "producto", id: string) =>
+  (await cambiosDe(db, objeto, id)).map(({ campo, anterior, nuevo, autor, origen }) => [campo, anterior, nuevo, autor, origen]);
+
+test("historial: guarda antes, después, quién y desde dónde, y nada si no cambió", async () => {
+  const contacto = (await guardarContacto(db, { nombre: "Ana", telefono: "5491112345678" }, "manual", "Agus")).id;
+  expect(await cambiosEn("cliente", contacto)).toEqual([["alta", null, null, "Agus", "panel"]]);
+  const linea = { id: "a", nombre: "Pernil", cantidad: 1, precio: 1000, subtotal: 1000 };
+  const id = await crearConsulta(db, { contacto, categoria: "pedido", responsable: "luca", resumen: "x", origen: "manual", autor: "Agus", pedido: { medio_pago: "efectivo", detalle: [linea], total: 1000 } });
+  const productos = (d: object[], total: number) =>
+    cambiar(db, "consultas", "id = $1", "detalle = $2::jsonb, total = $3, actualizado = now()", [id, JSON.stringify(d), total], { autor: "Luca", origen: "panel" });
+  await productos([linea], 1000);
+  expect(await cambiosEn("pedido", id)).toHaveLength(1);
+  const dos = { ...linea, cantidad: 2, subtotal: 2000 };
+  await productos([dos], 2000);
+  expect((await cambiosEn("pedido", id)).slice(0, 2).sort()).toEqual([["detalle", [linea], [dos], "Luca", "panel"], ["total", 1000, 2000, "Luca", "panel"]]);
+  expect(leerCambio((await cambiosDe(db, "pedido", id)).find((c) => c.campo === "detalle")!).lineas).toEqual(["Pernil: de 1 a 2"]);
+});
+
+test("historial: el cambio y su registro se guardan juntos o no se guarda ninguno", async () => {
+  const ana = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
+  await guardarContacto(db, { nombre: "Beto", telefono: "549112" }, "manual");
+  await expect(cambiar(db, "contactos", "id = $1", "telefono = $2", [ana, "549112"], AGUS)).rejects.toMatchObject({ code: "23505" });
+  // Si lo que falla es el registro, el dato tampoco cambia.
+  await expect(cambiar(db, "contactos", "id = $1", "nombre = $2", [ana, "Eva"], { autor: "Agus", origen: "otro" as "panel" })).rejects.toMatchObject({ code: "23514" });
+  await expect(cargar(db, "contactos", "insert into contactos (nombre, origen) values ($1, 'manual')", ["Eva"], { autor: "Agus", origen: "otro" as "panel" })).rejects.toMatchObject({ code: "23514" });
+  expect((await filas("contactos")).map((c) => c.nombre).sort()).toEqual(["Ana", "Beto"]);
+  expect(await cambiosEn("cliente", ana)).toHaveLength(1);
+});
+
+test("historial: mover y deshacer quedan los dos, y cambiar de cliente muestra los nombres", async () => {
+  const ana = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
+  const beto = (await guardarContacto(db, { nombre: "Beto", telefono: "549112" }, "manual")).id;
+  const id = await crearConsulta(db, { contacto: ana, categoria: "pedido", responsable: "luca", resumen: "x", origen: "manual" });
+  const m = await cambiarEstado(db, id, "perdida", "Luca");
+  expect(await deshacerMovimiento(db, m!, "Nico")).toBe(true);
+  await cambiarCliente(db, id, beto, "Agus");
+  expect(await cambiosEn("pedido", id)).toEqual([
+    ["contacto_id", "Ana", "Beto", "Agus", "panel"], ["estado", "perdida", "nueva", "Nico", "panel"], ["estado", "nueva", "perdida", "Luca", "panel"], ["alta", null, null, "Equipo", "panel"],
+  ]);
+  await db.query("delete from contactos where id = $1", [ana]);
+  expect((await cambiosEn("pedido", id))[0]).toEqual(["contacto_id", "Cliente eliminado", "Beto", "Agus", "panel"]);
+  await borrarConsulta(db, id, "Agus");
+  expect(await cambiosEn("pedido", id)).toEqual([]);
+});
+
+test("historial: lo que hacen la IA, la web y la planilla dice de dónde vino", async () => {
+  const contacto = (await guardarContacto(db, { telefono: "5491112345678" }, "formulario")).id;
+  await guardarContacto(db, { nombre: "Ana", telefono: "5491112345678" }, "planilla", "Agus");
+  await completarDatos(db, contacto, { email: "ANA@x.com" });
+  expect(await cambiosEn("cliente", contacto)).toEqual([
+    ["email", null, "ana@x.com", "IA", "ia"], ["nombre", null, "Ana", "Agus", "planilla"], ["alta", null, null, "Web", "web"],
+  ]);
+  const c = { contacto, responsable: "luca", origen: "whatsapp" } as const;
+  const id = await crearConsulta(db, { ...c, categoria: "pedido", resumen: "x", total: 1000 });
+  expect(await crearConsulta(db, { ...c, categoria: "pedido", resumen: "y", total: 1500 })).toBe(id);
+  expect(await crearConsulta(db, { ...c, categoria: "comprobante_o_pago", resumen: "Pagué" })).toBe(id);
+  expect((await cambiosEn("pedido", id)).filter(([campo]) => campo !== "resumen")).toEqual([
+    ["estado", "presupuestada", "esperando_pago", "IA", "ia"], ["total", 1000, 1500, "IA", "ia"], ["alta", null, null, "IA", "ia"],
+  ]);
+  expect((await historia(db, contacto)).filter((h) => h.tipo === "estado")).toEqual([]); // actividad sigue solo con lo que movió una persona
+});
+
+test("historial: los productos y el cambio de nombre de un rubro", async () => {
+  const [rubro] = await rubros(db) as [string];
+  const p = (await todosLosProductos(db)).find((x) => x.rubro === rubro)!;
+  await cambiar(db, "productos", "id = $1", "transferencia = $2", [p.id, 777], AGUS);
+  await renombrarRubro(db, rubro, "Otro nombre", "Agus");
+  await renombrarRubro(db, "Otro nombre", "Otro nombre", "Agus");
+  expect(await cambiosEn("producto", p.id)).toEqual([["rubro", rubro, "Otro nombre", "Agus", "panel"], ["transferencia", p.transferencia, 777, "Agus", "panel"]]);
+});
+
+test("historial: se suma a la base que ya está publicada", async () => {
+  const contacto = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
+  await db.query("drop table cambios");
+  const antes = await filas("contactos");
+  await actualizarTablas(db);
+  expect(await filas("contactos")).toEqual(antes);
+  await cambiar(db, "contactos", "id = $1", "notas = $2", [contacto, "Hola"], AGUS);
+  expect(await cambiosEn("cliente", contacto)).toEqual([["notas", null, "Hola", "Agus", "panel"]]);
+});
+
+test("nadie escribe en pedidos, clientes o productos sin dejar registro", async () => {
+  const archivos = ["app/acciones.ts", ...(await readdir("src")).map((a) => `src/${a}`)];
+  const sueltos: string[] = [];
+  for (const a of archivos) {
+    const lineas = (await readFile(a, "utf8")).split("\n");
+    lineas.forEach((l, i) => {
+      if (/\binsert into (contactos|consultas|productos)\b/.test(l) && !/cargar\(/.test(lineas[i - 1]!)) sueltos.push(`${a}: ${l.trim()}`);
+      // Lo que la app usa por dentro (turnos, pausa y avisos) no es un dato de la ficha.
+      if (/\bupdate (contactos|consultas|productos)\b/.test(l) && !/procesando_hasta|pausado_hasta|aviso_enviado/.test(l)) sueltos.push(`${a}: ${l.trim()}`);
+    });
+  }
+  expect(sueltos).toEqual([]);
 });
 
 test("controles de texto", () => {

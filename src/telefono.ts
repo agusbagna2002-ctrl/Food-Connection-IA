@@ -14,3 +14,6 @@ export function normalizarTelefono(crudo: string): string | undefined {
   }
   return n.length >= 8 && n.length <= 15 ? n : undefined;
 }
+
+export const telefonoLegible = (t: string | null) =>
+  !t ? "" : /^54911\d{8}$/.test(t) ? `11 ${t.slice(5, 9)}-${t.slice(9)}` : `+${t}`;

@@ -1,6 +1,7 @@
 import Papa from "papaparse";
 import { z } from "zod";
 import type { Base, Tipo } from "./base";
+import { cambiar, cargar, quienCarga } from "./cambios";
 import { normalizarCuit, normalizarDni } from "./documentos";
 import { normalizarTelefono } from "./telefono";
 
@@ -13,26 +14,26 @@ export type DatosContacto = {
  * Nunca pisa un dato ya cargado.
  */
 export async function guardarContacto(
-  db: Base, d: DatosContacto, origen: "manual" | "planilla" | "formulario",
+  db: Base, d: DatosContacto, origen: "manual" | "planilla" | "formulario", autor?: string,
 ): Promise<{ id: string; nuevo: boolean }> {
+  const quien = quienCarga(origen, autor);
   const v = [d.nombre ?? null, d.telefono ?? null, d.email?.toLowerCase() ?? null, d.empresa ?? null, d.notas ?? null, d.id_externo ?? null, d.tipo ?? null,
     d.apellido ?? null, d.dni ?? null, d.cuit ?? null, d.fuente ?? null];
-  const { rows } = await db.query<{ id: string }>(
+  const nuevo = await cargar(db, "contactos",
     `insert into contactos (nombre, telefono, email, empresa, notas, id_externo, tipo, apellido, dni, cuit, fuente, origen)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict do nothing returning id::text`, [...v, origen]);
-  if (rows[0]) return { id: rows[0].id, nuevo: true };
-  const existente = await db.query<{ id: string }>(
-    `update contactos c set nombre = coalesce(nombre, $1), empresa = coalesce(empresa, $4), notas = coalesce(notas, $5), tipo = coalesce(tipo, $7),
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict do nothing`, [...v, origen], quien);
+  if (nuevo) return { id: nuevo, nuevo: true };
+  const [existente] = await cambiar(db, "contactos",
+    `id = (select id from contactos where telefono = $2 or email = $3 or id_externo = $6
+           order by (telefono = $2) desc nulls last, (email = $3) desc nulls last limit 1)`,
+    `nombre = coalesce(nombre, $1), empresa = coalesce(empresa, $4), notas = coalesce(notas, $5), tipo = coalesce(tipo, $7),
        dni = coalesce(dni, $9), cuit = coalesce(cuit, $10), fuente = coalesce(fuente, $11),
        -- si el nombre cargado ya trae el apellido, no se repite
        apellido = coalesce(apellido, case when strpos(lower(coalesce(nombre, '')), lower($8::text)) = 0 then $8 end),
        telefono = coalesce(telefono, case when not exists (select 1 from contactos where telefono = $2) then $2 end),
        email = coalesce(email, case when not exists (select 1 from contactos where email = $3) then $3 end),
-       id_externo = coalesce(id_externo, case when not exists (select 1 from contactos where id_externo = $6) then $6 end)
-     where id = (select id from contactos where telefono = $2 or email = $3 or id_externo = $6
-                 order by (telefono = $2) desc nulls last, (email = $3) desc nulls last limit 1)
-     returning id::text`, v);
-  return { id: existente.rows[0]!.id, nuevo: false };
+       id_externo = coalesce(id_externo, case when not exists (select 1 from contactos where id_externo = $6) then $6 end)`, v, quien);
+  return { id: existente!, nuevo: false };
 }
 
 // ---- Planillas ----
@@ -62,7 +63,7 @@ export function leerArchivo(bytes: Uint8Array): string {
   }
 }
 
-export async function importarContactos(db: Base, csv: string): Promise<Importacion> {
+export async function importarContactos(db: Base, csv: string, autor?: string): Promise<Importacion> {
   const { data, meta } = Papa.parse<Record<string, string>>(csv, { header: true, skipEmptyLines: "greedy", transformHeader: plano });
   const columna = (campo: CampoPlanilla) => COLUMNAS[campo].find((c) => meta.fields?.includes(c));
   if (!columna("telefono") && !columna("email")) {
@@ -84,7 +85,7 @@ export async function importarContactos(db: Base, csv: string): Promise<Importac
     const { nuevo } = await guardarContacto(db, {
       nombre: valor("nombre"), telefono: normalizado, email, empresa: valor("empresa"), notas: valor("notas"), id_externo: valor("id_externo"),
       apellido: valor("apellido"), dni: normalizarDni(valor("dni") ?? ""), cuit: normalizarCuit(valor("cuit") ?? ""), fuente: valor("fuente"),
-    }, "planilla");
+    }, "planilla", autor);
     nuevo ? r.nuevos++ : r.completados++;
   }
   return r;

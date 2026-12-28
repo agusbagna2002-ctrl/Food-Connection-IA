@@ -8,6 +8,7 @@ import type { Consulta } from "@/src/panel";
 import { BuscarCliente } from "./buscar-cliente";
 import { Dato } from "./dato";
 import { diaYHora, enWhatsApp, ORIGENES, pesos, telefonoLegible, TIPOS } from "./formato";
+import { Historial } from "./historial";
 import { usePanel } from "./panel";
 import { Espera, useTraer } from "./panel-lateral";
 import { desdeDetalle, ProductosPedido, type PedidoEditable } from "./productos-pedido";
@@ -90,6 +91,10 @@ export function FichaPedido({ id }: { id: string }) {
           <Dato etiqueta="Responsable" opciones={NOMBRES} valor={c.responsable} guardar={guardar("responsable")} />
         </div>
         <Dato etiqueta="Dirección de envío" valor={c.direccion} guardar={guardar("direccion")} />
+      </section>
+      <section>
+        <h3>Historial de cambios</h3>
+        <Historial objeto="pedido" id={id} />
       </section>
       <button className="enlace borrar" onClick={() => borrar(c, true)}>Eliminar pedido</button>
     </>

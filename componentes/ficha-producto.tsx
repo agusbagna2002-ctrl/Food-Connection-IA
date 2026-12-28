@@ -5,6 +5,7 @@ import { borrarProducto, cambiarProducto, crearProducto } from "@/app/acciones";
 import type { FilaProducto } from "@/src/panel";
 import { Dato } from "./dato";
 import { pesos } from "./formato";
+import { Historial } from "./historial";
 import { usePanel } from "./panel";
 import { Espera, useTraer } from "./panel-lateral";
 
@@ -57,6 +58,10 @@ export function FichaProducto({ id }: { id: string }) {
           <Dato etiqueta="Se vende de a" tipo="numero" valor={p.lote} guardar={guardar("lote")} />
           <Dato etiqueta="Unidad" valor={p.unidad} guardar={guardar("unidad")} />
         </div>
+      </section>
+      <section>
+        <h3>Historial de cambios</h3>
+        <Historial objeto="producto" id={id} />
       </section>
       <button className="enlace borrar" onClick={() => borrar(p, true)}>Eliminar producto</button>
     </>

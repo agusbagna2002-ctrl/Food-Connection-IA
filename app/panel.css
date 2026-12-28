@@ -147,6 +147,11 @@ form.nota { display: grid; gap: 8px; justify-items: end; margin-bottom: 16px; }
 .historia li:is(.nota, .estado)::before { background: var(--rojo); }
 .historia p { margin: 0; }
 .historia blockquote { margin: 8px 0; padding: 8px 16px; background: var(--gris); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cambios ul { margin: 0; padding: 0; list-style: none; }
+.cambios ul li { padding: 0; }
+.cambios ul li::before { content: none; }
+.cambios summary { cursor: pointer; }
+.cambios p { overflow-wrap: anywhere; }
 .lateral .charla p { background: var(--gris); border-radius: 8px; padding: 8px 16px; }
 .lateral .charla p.ia { background: var(--suave); }
 

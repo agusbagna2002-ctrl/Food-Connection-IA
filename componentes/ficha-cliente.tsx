@@ -10,6 +10,7 @@ import { Dato } from "./dato";
 import { CON_VACIO } from "./ficha-pedido";
 import { dia, diaYHora, enWhatsApp, nombreDe, ORIGENES, pesos, telefonoLegible } from "./formato";
 import { FUENTES } from "./fuentes";
+import { Historial } from "./historial";
 import { usePanel } from "./panel";
 import { Espera, useTraer } from "./panel-lateral";
 
@@ -35,7 +36,7 @@ export function FichaCliente({ id }: { id: string }) {
   const { datos, falta } = useTraer<Datos>(`/api/panel/clientes/${id}`);
   const { abrir, hacer } = usePanel();
   const borrar = useBorrarCliente();
-  const [vista, setVista] = useState<"actividad" | "charla">("actividad");
+  const [vista, setVista] = useState<"actividad" | "cambios" | "charla">("actividad");
   if (!datos) return <Espera falta={falta} />;
   const { ficha: c, pedidos, hechos, charla } = datos;
   const guardar = (campo: string) => (valor: string) => cambiarContacto(id, campo, valor);
@@ -88,6 +89,7 @@ export function FichaCliente({ id }: { id: string }) {
       <section>
         <div className="pestanas" role="group" aria-label="Historial">
           <button aria-pressed={vista === "actividad"} onClick={() => setVista("actividad")}>Actividad</button>
+          <button aria-pressed={vista === "cambios"} onClick={() => setVista("cambios")}>Cambios</button>
           <button aria-pressed={vista === "charla"} onClick={() => setVista("charla")}>Charla con la IA</button>
         </div>
         {vista === "actividad" ? (
@@ -95,7 +97,7 @@ export function FichaCliente({ id }: { id: string }) {
             <Nota contacto={id} />
             <ol className="historia">{hechos.map((h) => <Suceso key={h.clave} h={h} pedido={pedidos.find((p) => p.id === h.consulta_id)} />)}</ol>
           </>
-        ) : (
+        ) : vista === "cambios" ? <Historial objeto="cliente" id={id} /> : (
           <>
             <div className="pausa">
               <span className="tenue">{c.pausado ? "La IA está en pausa con este cliente." : "La IA le contesta a este cliente."}</span>

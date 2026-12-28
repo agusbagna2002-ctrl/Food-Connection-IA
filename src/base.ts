@@ -1,3 +1,4 @@
+import { cambiar, cargar, quienCarga } from "./cambios";
 import type { Linea } from "./cotizador";
 
 export type Consulta = <T = Record<string, unknown>>(sql: string, valores?: unknown[]) => Promise<{ rows: T[] }>;
@@ -16,19 +17,22 @@ const CAMPOS = "id::text, telefono, bsuid, coalesce(nullif(concat_ws(' ', nombre
 export const verContacto = async (db: Base, id: string): Promise<Contacto> =>
   (await db.query<Contacto>(`select ${CAMPOS} from contactos where id = $1`, [id])).rows[0]!;
 
+/** Los datos que trae el propio mensaje, antes de que la IA lea nada. */
+const WHATSAPP = quienCarga("whatsapp", "WhatsApp");
+
 async function buscarOCrear(db: Base, m: Entrante): Promise<string> {
   const buscar = () => db.query<{ id: string }>(
     "select id::text from contactos where bsuid = $1 or telefono = $2 order by (bsuid = $1) desc nulls last limit 1",
     [m.bsuid ?? null, m.telefono ?? null]);
-  const id = (await buscar()).rows[0]?.id ?? (await db.query<{ id: string }>(
-    "insert into contactos (telefono, bsuid, nombre_whatsapp, origen) values ($1, $2, $3, 'whatsapp') on conflict do nothing returning id::text",
-    [m.telefono ?? null, m.bsuid ?? null, m.nombre ?? null])).rows[0]?.id ?? (await buscar()).rows[0]!.id;
+  const id = (await buscar()).rows[0]?.id ?? (await cargar(db, "contactos",
+    "insert into contactos (telefono, bsuid, nombre_whatsapp, origen) values ($1, $2, $3, 'whatsapp') on conflict do nothing",
+    [m.telefono ?? null, m.bsuid ?? null, m.nombre ?? null], WHATSAPP)) ?? (await buscar()).rows[0]!.id;
   // Completa lo que faltaba, sin pisar un dato que ya es de otra ficha.
-  await db.query(
-    `update contactos c set nombre_whatsapp = coalesce($2, nombre_whatsapp),
+  await cambiar(db, "contactos", "id = $1",
+    `nombre_whatsapp = coalesce($2, nombre_whatsapp),
        telefono = coalesce(telefono, case when not exists (select 1 from contactos where telefono = $3) then $3 end),
-       bsuid = coalesce(bsuid, case when not exists (select 1 from contactos where bsuid = $4) then $4 end)
-     where id = $1`, [id, m.nombre ?? null, m.telefono ?? null, m.bsuid ?? null]);
+       bsuid = coalesce(bsuid, case when not exists (select 1 from contactos where bsuid = $4) then $4 end)`,
+    [id, m.nombre ?? null, m.telefono ?? null, m.bsuid ?? null], WHATSAPP);
   return id;
 }
 
@@ -74,6 +78,8 @@ export type NuevaConsulta = {
   tipo?: Tipo | null; entrega?: Entrega | null; horario?: string | null; direccion?: string | null; costo_envio?: number | null;
   /** Un pedido web ya viene completo: entra aparte aunque el cliente tenga otro abierto. */
   aparte?: boolean;
+  /** Quién lo cargó, si fue una persona. */
+  autor?: string;
 };
 export type Tipo = "particular" | "empresa";
 export type Entrega = "retiro" | "envio";
@@ -88,13 +94,14 @@ export const pausarIA = (db: Base, contacto: string, horas: number, categoria: s
  */
 export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string> {
   const { pedido } = c;
+  const quien = quienCarga(c.origen, c.autor);
   if (c.categoria === "comprobante_o_pago") {
     // Avisó que pagó: el pedido abierto queda esperando que una persona lo confirme.
-    const { rows } = await db.query<{ id: string }>(
-      `update consultas set estado = 'esperando_pago', resumen = left(resumen || E'\\n' || $2::text, 4000), actualizado = now()
-       where id = (select id from consultas where contacto_id = $1 and estado in ('nueva', 'presupuestada', 'esperando_pago')
-                   order by (total is not null) desc, id desc limit 1) returning id::text`, [c.contacto, c.resumen]);
-    if (rows[0]) return rows[0].id;
+    const [abierto] = await cambiar(db, "consultas",
+      `id = (select id from consultas where contacto_id = $1 and estado in ('nueva', 'presupuestada', 'esperando_pago')
+             order by (total is not null) desc, id desc limit 1)`,
+      "estado = 'esperando_pago', resumen = left(resumen || E'\\n' || $2::text, 4000), actualizado = now()", [c.contacto, c.resumen], quien);
+    if (abierto) return abierto;
   }
   const datos = [
     c.contacto, c.categoria, c.resumen, c.fecha_evento ?? null, c.personas ?? null, pedido?.total ?? c.total ?? null,
@@ -102,31 +109,30 @@ export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string>
     c.entrega ?? null, c.horario || null, c.direccion || null, c.costo_envio ?? null, c.tipo ?? null,
   ];
   if (c.origen !== "manual" && !c.aparte) {
-    const { rows } = await db.query<{ id: string }>(
-      `update consultas set resumen = left(resumen || E'\\n' || $3::text, 4000), fecha_evento = coalesce($4::date, fecha_evento),
+    const [abierto] = await cambiar(db, "consultas",
+      `id = (select id from consultas where contacto_id = $1 and categoria = $2
+         and (estado = 'nueva' or estado = 'presupuestada' and not exists (select 1 from actividad where consulta_id = consultas.id and tipo = 'estado')) order by id desc limit 1)`,
+      `resumen = left(resumen || E'\\n' || $3::text, 4000), fecha_evento = coalesce($4::date, fecha_evento),
          personas = coalesce($5::int, personas), total = coalesce($6::int, total), medio_pago = coalesce($7, medio_pago),
          detalle = coalesce($8::jsonb, detalle), entrega = coalesce($9, entrega), horario = coalesce($10, horario),
          direccion = coalesce($11, direccion), costo_envio = coalesce($12::int, costo_envio), tipo = coalesce($13, tipo), actualizado = now(),
-         estado = case when coalesce($6::int, total) > 0 then 'presupuestada' else estado end
-       where id = (select id from consultas where contacto_id = $1 and categoria = $2
-         and (estado = 'nueva' or estado = 'presupuestada' and not exists (select 1 from actividad where consulta_id = consultas.id and tipo = 'estado')) order by id desc limit 1)
-       returning id::text`, datos);
-    if (rows[0]) return rows[0].id;
+         estado = case when coalesce($6::int, total) > 0 then 'presupuestada' else estado end`, datos, quien);
+    if (abierto) return abierto;
   }
-  return (await db.query<{ id: string }>(
+  return (await cargar(db, "consultas",
     `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, entrega, horario, direccion, costo_envio, tipo, responsable, origen, estado)
-     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10, $11, $12::int, $13, $14, $15, case when $6::int > 0 then 'presupuestada' else 'nueva' end) returning id::text`,
-    [...datos, c.responsable, c.origen])).rows[0]!.id;
+     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10, $11, $12::int, $13, $14, $15, case when $6::int > 0 then 'presupuestada' else 'nueva' end)`,
+    [...datos, c.responsable, c.origen], quien))!;
 }
 
 /** Completa la ficha con lo que dijo el cliente, sin pisar lo que ya está cargado. */
 export const completarDatos = (db: Base, id: string, d: { nombre?: string; apellido?: string; email?: string; empresa?: string }) =>
-  db.query(
-    `update contactos set nombre = coalesce(nombre, $2), empresa = coalesce(empresa, $4),
+  cambiar(db, "contactos", "id = $1",
+    `nombre = coalesce(nombre, $2), empresa = coalesce(empresa, $4),
        -- si el nombre cargado ya trae el apellido, no se repite
        apellido = coalesce(apellido, case when strpos(lower(coalesce(nombre, '')), lower($5::text)) = 0 then $5 end),
-       email = coalesce(email, case when not exists (select 1 from contactos where email = lower($3)) then lower($3) end)
-     where id = $1`, [id, d.nombre?.trim() || null, d.email?.trim() || null, d.empresa?.trim() || null, d.apellido?.trim() || null]);
+       email = coalesce(email, case when not exists (select 1 from contactos where email = lower($3)) then lower($3) end)`,
+    [id, d.nombre?.trim() || null, d.email?.trim() || null, d.empresa?.trim() || null, d.apellido?.trim() || null], quienCarga("whatsapp"));
 
 /** Último presupuesto que la IA le pasó en las últimas 24 horas. */
 export const ultimoPresupuesto = async (db: Base, contacto: string): Promise<Pedido | undefined> =>
