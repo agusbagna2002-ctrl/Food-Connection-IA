@@ -4,7 +4,7 @@ export type Responsable = "luca" | "administracion" | "nico";
 
 export const NOMBRES: Record<Responsable, string> = {
   luca: "Luca",
-  administracion: "Administración",
+  administracion: "Jazmín", // el valor guardado sigue siendo "administracion"
   nico: "Nico",
 };
 
@@ -66,7 +66,7 @@ export function destino(categoria: Categoria, negocio: Negocio): { quien: Respon
     nico: negocio.TELEFONO_NICO,
     administracion: negocio.TELEFONO_ADMINISTRACION,
   }[quien];
-  // Si falta el número de alguien, la consulta va a Administración en lugar de perderse.
+  // Si falta el número de alguien, la consulta va a Jazmín (Administración) en lugar de perderse.
   return telefono ? { quien, telefono } : { quien: "administracion", telefono: negocio.TELEFONO_ADMINISTRACION };
 }
 
