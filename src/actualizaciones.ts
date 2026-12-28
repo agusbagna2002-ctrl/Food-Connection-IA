@@ -34,12 +34,29 @@ do $$ begin
     alter table productos add constraint productos_rubro foreign key (rubro) references rubros(nombre) on update cascade;
   end if;
 end $$;
+
+create table if not exists cambios (
+  id bigint generated always as identity primary key,
+  contacto_id bigint references contactos(id) on delete cascade,
+  consulta_id bigint references consultas(id) on delete cascade,
+  producto_id text references productos(id) on delete cascade,
+  campo text not null,           -- la columna que cambió, o 'alta'
+  anterior jsonb,
+  nuevo jsonb,
+  autor text not null,
+  origen text not null check (origen in ('panel', 'ia', 'web', 'planilla')),
+  creado timestamptz not null default now(),
+  check (num_nonnulls(contacto_id, consulta_id, producto_id) = 1)
+);
+create index if not exists cambios_contacto on cambios (contacto_id, id) where contacto_id is not null;
+create index if not exists cambios_consulta on cambios (consulta_id, id) where consulta_id is not null;
+create index if not exists cambios_producto on cambios (producto_id, id) where producto_id is not null;
 `;
 
 /** Pone al día una base ya creada. Si todavía no hay tablas no hace nada: las crea /preparar. */
 export async function actualizarTablas(db: Base): Promise<void> {
   const { rows } = await db.query<{ creada: boolean; al_dia: boolean }>(
-    "select to_regclass('contactos') is not null as creada, to_regclass('rubros') is not null as al_dia");
+    "select to_regclass('contactos') is not null as creada, to_regclass('cambios') is not null as al_dia");
   if (!rows[0]!.creada || rows[0]!.al_dia) return;
   // Postgres corre todo este texto como una sola transacción. El candado evita que dos servidores lo hagan a la vez.
   await db.query(`select pg_advisory_xact_lock(731001); ${CAMBIOS}`);

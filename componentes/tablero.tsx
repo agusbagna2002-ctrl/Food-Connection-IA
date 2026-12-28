@@ -25,6 +25,7 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
   const [de, setDe] = useState("");
   const [tipo, setTipo] = useState("");
   const [categoria, setCategoria] = useState("");
+  const [origen, setOrigen] = useState("");
   const [llevando, setLlevando] = useState<Consulta>();
   const sensores = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -33,14 +34,14 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
   const filtradas = useMemo(() => {
     const palabras = plano(texto).split(/\s+/).filter(Boolean);
     return visibles.filter((c) => {
-      if ((de && c.responsable !== de) || (tipo && c.tipo !== tipo) || (categoria && c.categoria !== categoria)) return false;
+      if ((de && c.responsable !== de) || (tipo && c.tipo !== tipo) || (categoria && c.categoria !== categoria) || (origen && c.origen !== origen)) return false;
       const t = palabras.length ? buscable(c) : "";
       return palabras.every((p) => t.includes(p));
     });
-  }, [visibles, texto, de, tipo, categoria]);
+  }, [visibles, texto, de, tipo, categoria, origen]);
   // Las alergias y los reclamos solo se ofrecen si hay alguno en el tablero.
   const categorias = Object.assign(tiposDePedido(categoria), ...consultas.map((c) => ({ [c.categoria]: tipoDe(c) })));
-  const hayFiltro = Boolean(texto || de || tipo || categoria || desde || hasta);
+  const hayFiltro = Boolean(texto || de || tipo || categoria || origen || desde || hasta);
 
   return (
     <div className="pantalla pedidos">
@@ -54,6 +55,12 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
         <select aria-label="Tipo de pedido" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
           <option value="">Todos los tipos de pedido</option>
           {Object.entries<string>(categorias).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+        </select>
+        <select aria-label="Quién lo creó" value={origen} onChange={(e) => setOrigen(e.target.value)}>
+          <option value="">Creados por cualquiera</option>
+          <option value="whatsapp">Creados por la IA</option>
+          <option value="formulario">Entraron por la web</option>
+          <option value="manual">Cargados a mano</option>
         </select>
         <select aria-label="Responsable" value={de} onChange={(e) => setDe(e.target.value)}>
           <option value="">Todos los responsables</option>

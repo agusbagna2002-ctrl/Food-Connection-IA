@@ -29,6 +29,8 @@ Copiar `.env.example` como `.env`, completar `DATABASE_URL` y correr `npm instal
 
 Vercel publica solo cada cambio de `main`. Si la versión suma columnas o tablas, la app pone la base al día sola (`src/actualizaciones.ts`). Ahí solo se agrega: nunca se borra ni se pisa un dato.
 
+Las ramas `claude/**` no generan vista previa (`vercel.json`), porque las vistas previas usan la misma base que la app publicada.
+
 ## Conectar WhatsApp
 
 1. En developers.facebook.com, crear una app de tipo empresa y sumarle WhatsApp. Conviene un número nuevo: **no puede ser el de ninguna persona a la que se deriva**.
@@ -98,6 +100,12 @@ Tiene que salir desde esa función y no desde la página, para que la clave no q
 ## Fusionarla con la app actual
 
 Los productos conservan los id de la app actual y los contactos tienen `id_externo`. Clientes, pedidos y productos se descargan en CSV desde el panel.
+
+## Historial de cambios
+
+Cada dato que cambia en un pedido, un cliente o un producto queda en la tabla `cambios`: cómo estaba, cómo quedó, quién lo hizo, cuándo y desde dónde. Se ve en su ficha. Todo lo que escriba en esas tres tablas tiene que pasar por `cambiar`, `cargar` o `conRegistro` (`src/cambios.ts`), que guardan el dato y su registro en la misma operación.
+
+La tabla `actividad` sigue aparte: tiene las notas y los cambios de etapa que hizo una persona, y de ahí sale "Deshacer".
 
 ## Pruebas
 

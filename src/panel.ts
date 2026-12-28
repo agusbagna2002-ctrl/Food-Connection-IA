@@ -1,5 +1,6 @@
 // Consultas a la base que usa el panel.
 import type { Base, Entrega, Tipo } from "./base";
+import { cambiar, conRegistro, type Quien } from "./cambios";
 import type { Linea } from "./cotizador";
 import type { Estado } from "./estados";
 import { plano } from "./texto";
@@ -10,6 +11,7 @@ export type Consulta = {
   entrega: Entrega | null; horario: string | null; direccion: string | null; costo_envio: number | null;
   origen: string; estado: Estado; creado: Date; confirmado_por: string | null; confirmado_en: Date | null;
 };
+const desdeElPanel = (autor: string): Quien => ({ autor, origen: "panel" });
 const NOMBRE = "coalesce(nullif(concat_ws(' ', c.nombre, c.apellido), ''), c.nombre_whatsapp, c.telefono, c.email, 'Sin nombre')";
 const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen, coalesce(q.tipo, c.tipo) as tipo, c.empresa,
   q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.entrega, q.horario, q.direccion, q.costo_envio, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en
@@ -30,25 +32,30 @@ export const consultasDe = async (db: Base, contacto: string): Promise<Consulta[
   (await db.query<Consulta>(`${CONSULTA} where q.contacto_id = $1 order by q.id desc`, [contacto])).rows;
 
 /** Pasar a "confirmada" registra quién y cuándo. Volver atrás borra esa marca. Devuelve el movimiento, para deshacerlo. */
-export const cambiarEstado = async (db: Base, id: string, estado: Estado, usuario: string): Promise<string | undefined> =>
-  (await db.query<{ id: string }>(
-    `with antes as (select id, contacto_id, estado, confirmado_por, confirmado_en from consultas where id = $1 and estado <> $2 for update),
-     cambio as (update consultas q set estado = $2, actualizado = now(),
-       confirmado_por = case when $2 in ('confirmada', 'entregada') then coalesce(q.confirmado_por, $3) end,
-       confirmado_en = case when $2 in ('confirmada', 'entregada') then coalesce(q.confirmado_en, now()) end
-       from antes where q.id = antes.id returning q.id)
+export const cambiarEstado = async (db: Base, id: string, estado: Estado, usuario: string): Promise<string | undefined> => {
+  const [cambio, valores] = conRegistro("consultas", "id = $1 and estado <> $2",
+    `estado = $2, actualizado = now(),
+       confirmado_por = case when $2 in ('confirmada', 'entregada') then coalesce(confirmado_por, $3) end,
+       confirmado_en = case when $2 in ('confirmada', 'entregada') then coalesce(confirmado_en, now()) end`,
+    [id, estado, usuario], desdeElPanel(usuario));
+  return (await db.query<{ id: string }>(
+    `with ${cambio}
      insert into actividad (contacto_id, consulta_id, tipo, autor, texto, previo)
-     select contacto_id, id, 'estado', $3, $2, jsonb_build_object('estado', estado, 'confirmado_por', confirmado_por, 'confirmado_en', confirmado_en)
-     from antes where exists (select 1 from cambio) returning id::text`, [id, estado, usuario])).rows[0]?.id;
+     select contacto_id, id, 'estado', $3, $2, jsonb_build_object('estado', _antes->'estado', 'confirmado_por', _antes->'confirmado_por', 'confirmado_en', _antes->'confirmado_en')
+     from despues join antes on _id = id returning id::text`, valores)).rows[0]?.id;
+};
 
 /** Vuelve el pedido a como estaba, con su confirmación original. No hace nada si después lo movieron de nuevo. */
-export const deshacerMovimiento = async (db: Base, movimiento: string): Promise<boolean> =>
-  (await db.query(
+export const deshacerMovimiento = async (db: Base, movimiento: string, usuario: string): Promise<boolean> => {
+  const [cambio, valores] = conRegistro("consultas", "id = (select consulta_id from m)",
+    `estado = (select previo->>'estado' from m), confirmado_por = (select previo->>'confirmado_por' from m),
+       confirmado_en = (select (previo->>'confirmado_en')::timestamptz from m), actualizado = now()`,
+    [movimiento], desdeElPanel(usuario));
+  return (await db.query(
     `with m as (delete from actividad a where a.id = $1 and a.tipo = 'estado'
-       and a.id = (select max(id) from actividad where consulta_id = a.consulta_id and tipo = 'estado') returning consulta_id, previo)
-     update consultas q set estado = m.previo->>'estado', confirmado_por = m.previo->>'confirmado_por',
-       confirmado_en = (m.previo->>'confirmado_en')::timestamptz, actualizado = now()
-     from m where q.id = m.consulta_id returning q.id`, [movimiento])).rows.length > 0;
+       and a.id = (select max(id) from actividad where consulta_id = a.consulta_id and tipo = 'estado') returning consulta_id, previo),
+     ${cambio} select id from despues`, valores)).rows.length > 0;
+};
 
 export const anotar = (db: Base, a: { contacto: string; consulta?: string; tipo: "nota" | "cambio"; autor: string; texto: string }) =>
   db.query("insert into actividad (contacto_id, consulta_id, tipo, autor, texto) values ($1, $2, $3, $4, $5)",
@@ -65,12 +72,12 @@ export const borrarConsulta = (db: Base, id: string, usuario: string) =>
 
 /** Asocia el pedido a otro cliente, con su historial. */
 export const cambiarCliente = async (db: Base, id: string, contacto: string, usuario: string): Promise<void> => {
-  const { rows } = await db.query(
-    "update consultas set contacto_id = $2, actualizado = now() where id = $1 and contacto_id <> $2 returning id", [id, contacto]);
-  if (!rows.length) return;
-  await db.query("update actividad set contacto_id = $2 where consulta_id = $1", [id, contacto]);
-  const { nombre } = (await db.query<{ nombre: string }>(`select ${NOMBRE} as nombre from contactos c where id = $1`, [contacto])).rows[0]!;
-  await anotar(db, { contacto, consulta: id, tipo: "cambio", autor: usuario, texto: `Asoció el pedido a ${nombre}` });
+  const [cambio, valores] = conRegistro("consultas", "id = $1 and contacto_id <> $2", "contacto_id = $2, actualizado = now()", [id, contacto], desdeElPanel(usuario));
+  await db.query(
+    `with ${cambio},
+     historial as (update actividad a set contacto_id = despues.contacto_id from despues where a.consulta_id = despues.id)
+     insert into actividad (contacto_id, consulta_id, tipo, autor, texto)
+     select c.id, despues.id, 'cambio', $3, 'Asoció el pedido a ' || ${NOMBRE} from despues join contactos c on c.id = despues.contacto_id`, valores);
 };
 
 export type Hecho = { clave: string; tipo: "nota" | "estado" | "cambio" | "pedido" | "alta"; consulta_id: string | null; autor: string | null; texto: string; creado: Date };
@@ -161,14 +168,17 @@ export const crearRubro = async (db: Base, nombre: string): Promise<boolean> =>
     "insert into rubros (nombre) select $1::text where not exists (select 1 from rubros where lower(nombre) = lower($1)) on conflict do nothing returning nombre", [nombre])).rows.length > 0;
 
 /** Los productos lo siguen solos. Devuelve false si ya hay otro con ese nombre. */
-export const renombrarRubro = async (db: Base, nombre: string, nuevo: string): Promise<boolean> =>
+export const renombrarRubro = async (db: Base, nombre: string, nuevo: string, usuario: string): Promise<boolean> =>
   (await db.query(
-    "update rubros set nombre = $2 where nombre = $1 and not exists (select 1 from rubros where lower(nombre) = lower($2) and nombre <> $1) returning nombre", [nombre, nuevo])).rows.length > 0;
+    `with r as (update rubros set nombre = $2 where nombre = $1 and not exists (select 1 from rubros where lower(nombre) = lower($2) and nombre <> $1) returning nombre),
+     registro as (insert into cambios (producto_id, campo, anterior, nuevo, autor, origen)
+       select id, 'rubro', to_jsonb($1::text), to_jsonb($2::text), $3, 'panel' from productos where rubro = $1 and $1 <> $2 and exists (select 1 from r))
+     select nombre from r`, [nombre, nuevo, usuario])).rows.length > 0;
 
 /** Qué hacer con los productos de un rubro que se elimina. `null` si no tiene: si apareció alguno, la base no deja borrarlo. */
 export type SusProductos = { pasarA: string } | "eliminar" | null;
-export async function borrarRubro(db: Base, nombre: string, productos: SusProductos): Promise<void> {
+export async function borrarRubro(db: Base, nombre: string, productos: SusProductos, usuario: string): Promise<void> {
   if (productos === "eliminar") await db.query("delete from productos where rubro = $1", [nombre]);
-  else if (productos) await db.query("update productos set rubro = $2 where rubro = $1", [nombre, productos.pasarA]);
+  else if (productos) await cambiar(db, "productos", "rubro = $1", "rubro = $2", [nombre, productos.pasarA], desdeElPanel(usuario));
   await db.query("delete from rubros where nombre = $1", [nombre]);
 }

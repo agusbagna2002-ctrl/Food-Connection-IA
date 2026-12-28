@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { crearConsulta, type Pedido } from "@/src/base";
+import { cambiar, cargar, type Quien } from "@/src/cambios";
 import { guardarContacto, importarContactos, leerArchivo, type Importacion } from "@/src/contactos";
 import { CATEGORIAS, NOMBRES, REPARTO, type Responsable } from "@/src/derivacion";
 import { anotar, borrarConsulta, borrarRubro, cambiarCliente, cambiarEstado, crearRubro, deshacerMovimiento, renombrarRubro, type SusProductos } from "@/src/panel";
@@ -28,6 +29,7 @@ const entero = z.preprocess(
 const fecha = z.preprocess(vacioEsNada, z.iso.date().nullable());
 const id = z.string().regex(/^\d+$/);
 
+const desdeElPanel = (usuario: { nombre: string }): Quien => ({ autor: usuario.nombre, origen: "panel" });
 const primerError = (e: z.ZodError) => e.issues[0]?.message ?? "Revisá los datos.";
 const repetido = (e: unknown) => (e as { code?: string }).code === "23505";
 
@@ -101,22 +103,22 @@ const Contacto = z.object({
 });
 
 export async function crearContacto(datos: unknown): Promise<Respuesta<{ id: string; nuevo: boolean }>> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   // Lo obligatorio es para quien carga a mano. Lo que entra solo se guarda con lo que traiga.
   const r = Contacto.partial().required({ nombre: true, telefono: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const limpio = Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, v ?? undefined]));
-  const guardado = await guardarContacto(base(), limpio, "manual");
+  const guardado = await guardarContacto(base(), limpio, "manual", usuario.nombre);
   refrescar();
   return guardado;
 }
 
 export async function cambiarContacto(contacto: string, campo: string, valor: string): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const r = campoDe(Contacto, campo, valor);
   if ("error" in r) return { error: r.error! };
   try {
-    await base().query(`update contactos set ${campo} = $2 where id = $1`, [id.parse(contacto), r.valor]);
+    await cambiar(base(), "contactos", "id = $1", `${campo} = $2`, [id.parse(contacto), r.valor], desdeElPanel(usuario));
   } catch (e) {
     if (repetido(e)) return { error: "Ya hay otro cliente con ese dato." };
     throw e;
@@ -156,12 +158,12 @@ export async function agregarNota(contacto: string, nota: string): Promise<Respu
 }
 
 export async function importar(_: { error?: string; resultado?: Importacion } | undefined, f: FormData) {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const archivo = f.get("archivo");
   if (!(archivo instanceof File) || !archivo.size) return { error: "Elegí un archivo." };
   if (!/\.(csv|txt)$/i.test(archivo.name)) return { error: "Tiene que ser un CSV. En Excel o Google Sheets: Archivo, Descargar, CSV." };
   try {
-    const resultado = await importarContactos(base(), leerArchivo(new Uint8Array(await archivo.arrayBuffer())));
+    const resultado = await importarContactos(base(), leerArchivo(new Uint8Array(await archivo.arrayBuffer())), usuario.nombre);
     revalidatePath("/contactos");
     return { resultado };
   } catch (e) {
@@ -180,8 +182,8 @@ export async function moverConsulta(consulta: string, estado: string): Promise<R
 }
 
 export async function deshacer(movimiento: string): Promise<Respuesta> {
-  await exigirUsuario();
-  const listo = await deshacerMovimiento(base(), id.parse(movimiento));
+  const usuario = await exigirUsuario();
+  const listo = await deshacerMovimiento(base(), id.parse(movimiento), usuario.nombre);
   refrescar();
   return listo ? {} : { error: "No se pudo deshacer: el pedido cambió después." };
 }
@@ -211,7 +213,7 @@ const Consulta = z.object({
 });
 
 export async function crearPedido(datos: unknown): Promise<Respuesta<{ id: string }>> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const r = Consulta.partial().required({ categoria: true, resumen: true }).extend({ contacto: id, productos: Productos }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const { productos, total, ...d } = r.data;
@@ -219,29 +221,29 @@ export async function crearPedido(datos: unknown): Promise<Respuesta<{ id: strin
   if (!d.resumen && !pedido) return { error: "Elegí algún producto o escribí qué necesita." };
   if (pedido && pedido.total > TOPE) return { error: MUY_ALTO };
   const nuevo = await crearConsulta(base(), {
-    ...d, responsable: d.responsable ?? REPARTO[d.categoria], origen: "manual", total, pedido: pedido && { ...pedido, total: total ?? pedido.total },
+    ...d, responsable: d.responsable ?? REPARTO[d.categoria], origen: "manual", autor: usuario.nombre, total, pedido: pedido && { ...pedido, total: total ?? pedido.total },
   });
   refrescar();
   return { id: nuevo };
 }
 
 export async function cambiarConsulta(consulta: string, campo: string, valor: string): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const r = campoDe(Consulta, campo, valor);
   if ("error" in r) return { error: r.error! };
-  await base().query(`update consultas set ${campo} = $2, actualizado = now() where id = $1`, [id.parse(consulta), r.valor]);
+  await cambiar(base(), "consultas", "id = $1", `${campo} = $2, actualizado = now()`, [id.parse(consulta), r.valor], desdeElPanel(usuario));
   refrescar();
   return {};
 }
 
 export async function guardarProductosDelPedido(consulta: string, datos: unknown): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const r = Productos.safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const pedido = armarPedido(r.data);
   if (pedido && pedido.total > TOPE) return { error: MUY_ALTO };
-  await base().query("update consultas set detalle = $2::jsonb, medio_pago = $3, total = $4, actualizado = now() where id = $1",
-    [id.parse(consulta), pedido ? JSON.stringify(pedido.detalle) : null, r.data.medio_pago, pedido?.total ?? null]);
+  await cambiar(base(), "consultas", "id = $1", "detalle = $2::jsonb, medio_pago = $3, total = $4, actualizado = now()",
+    [id.parse(consulta), pedido ? JSON.stringify(pedido.detalle) : null, r.data.medio_pago, pedido?.total ?? null], desdeElPanel(usuario));
   refrescar();
   return {};
 }
@@ -273,16 +275,16 @@ const sinRubro = (e: unknown) => (e as { code?: string }).code === "23503";
 const YA_NO = "Ese rubro ya no existe. Recargá la página.";
 
 export async function crearProducto(datos: unknown): Promise<Respuesta<{ id: string }>> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const r = Producto.omit({ activo: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const d = r.data;
   const nuevo = `${plano(d.nombre).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}-${Date.now().toString(36)}`;
   try {
-    await base().query(
+    await cargar(base(), "productos",
       `insert into productos (id, nombre, rubro, incluye, unidad, hasta, personas, lote, efectivo, transferencia)
        values ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10)`,
-      [nuevo, d.nombre, d.rubro, d.incluye, d.unidad, d.hasta, d.personas, d.lote, d.efectivo, d.transferencia]);
+      [nuevo, d.nombre, d.rubro, d.incluye, d.unidad, d.hasta, d.personas, d.lote, d.efectivo, d.transferencia], desdeElPanel(usuario));
   } catch (e) {
     if (sinRubro(e)) return { error: YA_NO };
     throw e;
@@ -293,11 +295,11 @@ export async function crearProducto(datos: unknown): Promise<Respuesta<{ id: str
 
 const idProducto = z.string().min(1).max(100);
 export async function cambiarProducto(producto: string, campo: string, valor: string): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const r = campoDe(Producto, campo, valor);
   if ("error" in r) return { error: r.error! };
   try {
-    await base().query(`update productos set ${campo} = $2 where id = $1`, [idProducto.parse(producto), r.valor]);
+    await cambiar(base(), "productos", "id = $1", `${campo} = $2`, [idProducto.parse(producto), r.valor], desdeElPanel(usuario));
   } catch (e) {
     if (sinRubro(e)) return { error: YA_NO };
     throw e;
@@ -327,20 +329,20 @@ export async function agregarRubro(nombre: string): Promise<Respuesta> {
 }
 
 export async function cambiarRubro(nombre: string, nuevo: string): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const r = NombreRubro.safeParse(nuevo);
   if (!r.success) return { error: primerError(r.error) };
-  if (!(await renombrarRubro(base(), nombre, r.data))) return { error: REPETIDO };
+  if (!(await renombrarRubro(base(), nombre, r.data, usuario.nombre))) return { error: REPETIDO };
   refrescar();
   return {};
 }
 
 const Destino = z.union([z.object({ pasarA: z.string().min(1).max(60) }), z.literal("eliminar"), z.null()]);
 export async function eliminarRubro(nombre: string, productos: SusProductos): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirUsuario();
   const que = Destino.parse(productos);
   try {
-    await borrarRubro(base(), nombre, que);
+    await borrarRubro(base(), nombre, que, usuario.nombre);
   } catch (e) {
     if (sinRubro(e)) return { error: "Los rubros cambiaron mientras tanto y no se borró nada. Recargá la página y probá de nuevo." };
     throw e;
