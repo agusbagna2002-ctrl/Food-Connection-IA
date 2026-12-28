@@ -15,7 +15,7 @@ export type Consulta = {
 };
 const desdeElPanel = (autor: string): Quien => ({ autor, origen: "panel" });
 const NOMBRE = "coalesce(nullif(concat_ws(' ', c.nombre, c.apellido), ''), c.nombre_whatsapp, c.telefono, c.email, 'Sin nombre')";
-const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen, coalesce(q.tipo, c.tipo) as tipo, c.empresa,
+export const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen, coalesce(q.tipo, c.tipo) as tipo, c.empresa,
   q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.entrega, q.horario, q.direccion, q.costo_envio, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en, q.propiedades
   from consultas q join contactos c on c.id = q.contacto_id`;
 
@@ -123,36 +123,6 @@ export const buscarContactos = async (db: Base, texto: string, origen: string, p
 /** Los orígenes que ya cargó el equipo, para sugerirlos y filtrar. */
 export const fuentes = async (db: Base): Promise<string[]> =>
   (await db.query<{ fuente: string }>("select min(fuente) as fuente from contactos where fuente <> '' group by lower(fuente) order by 1 limit 100")).rows.map((f) => f.fuente);
-
-export type Ventas = { mes: string; pedidos: number; vendido: number };
-/** Últimos 12 meses, según cuándo se confirmó. */
-export const ventasPorMes = async (db: Base): Promise<Ventas[]> =>
-  (await db.query<Ventas>(
-    `select to_char(confirmado_en at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM') as mes, count(*)::int as pedidos,
-       coalesce(sum(total), 0)::float8 as vendido
-     from consultas where estado in ('confirmada', 'entregada') and total is not null and confirmado_en > now() - interval '12 months'
-     group by 1 order by 1 desc`)).rows;
-
-export type Grupo = { clave: string; pedidos: number; vendido: number };
-/** Mismo período, separado por tipo de pedido o por dónde entró. */
-export const ventasPor = async (db: Base, campo: "categoria" | "origen" | "tipo"): Promise<Grupo[]> =>
-  (await db.query<Grupo>(
-    `select ${campo === "tipo" ? "coalesce(q.tipo, c.tipo, 'sin_definir')" : `q.${campo}`} as clave, count(*)::int as pedidos, sum(q.total)::float8 as vendido
-     from consultas q join contactos c on c.id = q.contacto_id where estado in ('confirmada', 'entregada') and total is not null and confirmado_en > now() - interval '12 months' group by 1 order by 3 desc`)).rows;
-
-/** De lo que entró en los últimos 30 días, cuánto terminó en venta. */
-export const conversion = async (db: Base): Promise<{ entraron: number; confirmadas: number }> =>
-  (await db.query<{ entraron: number; confirmadas: number }>(
-    `select count(*)::int as entraron, (count(*) filter (where estado in ('confirmada', 'entregada')))::int as confirmadas
-     from consultas where creado > now() - interval '30 days'`)).rows[0]!;
-
-export type Vendido = { nombre: string; cantidad: number; vendido: number };
-export const masVendidos = async (db: Base): Promise<Vendido[]> =>
-  (await db.query<Vendido>(
-    `select l->>'nombre' as nombre, sum((l->>'cantidad')::int)::int as cantidad, sum((l->>'subtotal')::numeric)::float8 as vendido
-     from consultas, jsonb_array_elements(detalle) l
-     where estado in ('confirmada', 'entregada') and confirmado_en > now() - interval '12 months'
-     group by 1 order by 3 desc limit 10`)).rows;
 
 export type FilaProducto = {
   id: string; rubro: string; nombre: string; incluye: string | null; personas: number | null; unidad: string | null; lote: number | null;

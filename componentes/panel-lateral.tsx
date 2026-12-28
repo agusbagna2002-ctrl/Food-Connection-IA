@@ -7,13 +7,14 @@ import { FichaCliente } from "./ficha-cliente";
 import { FichaPedido } from "./ficha-pedido";
 import { FichaProducto, NuevoProducto } from "./ficha-producto";
 import { FichaPropiedad, NuevaPropiedad } from "./ficha-propiedad";
+import { ListaPedidos } from "./lista-pedidos";
 import { NuevaPersona } from "./nueva-persona";
 import { NuevoCliente } from "./nuevo-cliente";
 import { NuevoPedido } from "./nuevo-pedido";
 import { usePanel } from "./panel";
 
 const SALIDA = 200; // lo mismo que la animación
-const CLAVES = ["pedido", "cliente", "producto", "propiedad", "nuevo"];
+const CLAVES = ["pedido", "cliente", "producto", "propiedad", "nuevo", "lista"];
 
 /** Pide un dato y lo vuelve a pedir con cada cambio, sin dejar de mostrar el anterior. */
 export function useTraer<T>(url: string): { datos?: T; falta?: "no-existe" | "fallo" } {
@@ -68,10 +69,10 @@ export function PanelLateral() {
 }
 
 function Lateral({ q, sale }: { q: Pick<URLSearchParams, "get">; sale: boolean }) {
-  const { cerrar, puede } = usePanel();
+  const { abrir, cerrar, puede } = usePanel();
   const marco = useRef<HTMLElement>(null);
-  const [pedido, cliente, producto, propiedad, nuevo] = CLAVES.map((c) => q.get(c));
-  const clave = pedido ? `p${pedido}` : cliente ? `c${cliente}` : producto ? `r${producto}` : propiedad ? `d${propiedad}` : nuevo ? `n${nuevo}` : "";
+  const [pedido, cliente, producto, propiedad, nuevo, lista] = CLAVES.map((c) => q.get(c));
+  const clave = pedido ? `p${pedido}` : cliente ? `c${cliente}` : producto ? `r${producto}` : propiedad ? `d${propiedad}` : nuevo ? `n${nuevo}` : lista ? `l${lista}` : "";
 
   useEffect(() => {
     if (sale) return;
@@ -86,10 +87,16 @@ function Lateral({ q, sale }: { q: Pick<URLSearchParams, "get">; sale: boolean }
   }, [clave, cerrar, sale]);
 
   let contenido: ReactNode;
-  if (pedido) contenido = <FichaPedido key={clave} id={pedido} />;
+  if (pedido) contenido = (
+    <>
+      {lista && <button className="enlace volver" onClick={() => abrir({ lista })}>Volver a la lista</button>}
+      <FichaPedido key={clave} id={pedido} />
+    </>
+  );
   else if (cliente) contenido = <FichaCliente key={clave} id={cliente} />;
   else if (producto) contenido = <FichaProducto key={clave} id={producto} />;
   else if (propiedad) contenido = <FichaPropiedad key={clave} id={propiedad} de={q.get("de")} />;
+  else if (lista && !nuevo) contenido = <ListaPedidos key={clave} clave={lista} />;
   else if (nuevo && !puede("cargar")) contenido = <p className="nada">{SIN_PERMISO.cargar}</p>;
   else if (nuevo === "propiedad") contenido = <NuevaPropiedad key={clave} para={q.get("para")} />;
   else if (nuevo === "producto") contenido = <NuevoProducto key={clave} rubro={q.get("rubro")} />;
@@ -97,7 +104,7 @@ function Lateral({ q, sale }: { q: Pick<URLSearchParams, "get">; sale: boolean }
   else if (nuevo === "cliente") contenido = <NuevoCliente key={clave} asociar={q.get("asociar")} luego={q.get("luego")} />;
   else contenido = <NuevoPedido key={clave + q.get("para")} para={q.get("para")} />;
   return (
-    <aside ref={marco} className={`lateral${sale ? " sale" : ""}`} inert={sale} tabIndex={-1} aria-label={pedido || nuevo === "pedido" ? "Pedido" : producto || nuevo === "producto" ? "Producto" : nuevo === "persona" ? "Equipo" : propiedad || nuevo === "propiedad" ? "Propiedad" : "Cliente"}>
+    <aside ref={marco} className={`lateral${sale ? " sale" : ""}`} inert={sale} tabIndex={-1} aria-label={lista && !pedido ? "Lista de pedidos" : pedido || nuevo === "pedido" ? "Pedido" : producto || nuevo === "producto" ? "Producto" : nuevo === "persona" ? "Equipo" : propiedad || nuevo === "propiedad" ? "Propiedad" : "Cliente"}>
       <button className="cruz cerrar" aria-label="Cerrar panel" onClick={cerrar}>×</button>
       {contenido}
     </aside>

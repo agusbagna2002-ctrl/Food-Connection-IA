@@ -6,7 +6,7 @@ import { deshacer, moverConsulta, type Respuesta } from "@/app/acciones";
 import { ESTADOS, type Estado } from "@/src/estados";
 import { puede, type Permiso, type Rol } from "@/src/permisos";
 
-type Destino = { pedido?: string; cliente?: string; producto?: string; rubro?: string; propiedad?: string; de?: string; nuevo?: "pedido" | "cliente" | "producto" | "persona" | "propiedad"; para?: string; asociar?: string; luego?: "pedido" };
+type Destino = { lista?: string; pedido?: string; cliente?: string; producto?: string; rubro?: string; propiedad?: string; de?: string; nuevo?: "pedido" | "cliente" | "producto" | "persona" | "propiedad"; para?: string; asociar?: string; luego?: "pedido" };
 type Pregunta = { titulo: string; texto: string; boton: string; /** Corre con el diálogo abierto: se cierra recién cuando el servidor confirmó. */ accion(elegido: string): Promise<boolean>;
   /** Algo que hay que elegir antes de aceptar. */ elegir?: { etiqueta: string; opciones: Record<string, string> };
 };
@@ -31,7 +31,7 @@ type Panel = {
 const Contexto = createContext<Panel | null>(null);
 export const usePanel = () => useContext(Contexto)!;
 
-const CLAVES = ["pedido", "cliente", "nuevo", "para", "asociar", "luego", "producto", "rubro", "propiedad"];
+const CLAVES = ["pedido", "cliente", "nuevo", "para", "asociar", "luego", "producto", "rubro", "propiedad", "lista"];
 const VENDIDO: Estado[] = ["confirmada", "entregada"];
 
 export function rutaDe(d: Destino, actual = ""): string {

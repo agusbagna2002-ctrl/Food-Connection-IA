@@ -1,63 +1,103 @@
-import { ORIGENES, pesos, TIPOS } from "@/componentes/formato";
+import { legible } from "@/componentes/formato";
+import { Evolucion, FiltrosTablero, Numero, type Resumen } from "@/componentes/tableros";
 import { hoyEnArgentina } from "@/src/catalogo";
-import { ETIQUETAS } from "@/src/derivacion";
-import { conversion, masVendidos, ventasPor, ventasPorMes, type Grupo } from "@/src/panel";
+import { leerDireccion, type Busqueda } from "@/src/direccion";
+import { ESTADOS } from "@/src/estados";
+import { leerPeriodo, tramo, type Cifra, type Periodo } from "@/src/metricas";
+import { leerVentas } from "@/src/metricas-base";
 import { puede } from "@/src/permisos";
 import { base } from "@/src/servicios";
 import { exigirUsuario } from "@/src/sesion";
 
-const mesLegible = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("es-AR", { month: "long", year: "numeric", timeZone: "UTC" });
+const corta = ({ clave, nombre, valor, formato }: Cifra): Resumen => ({ clave, nombre, valor, formato });
+const fechas = (p: Periodo) => (p.desde === p.hasta ? `El ${tramo(p)}` : `Del ${tramo(p)}`);
+const cuantos = (n: number) => `${n} ${n === 1 ? "pedido" : "pedidos"}`;
 
-function TablaGrupo({ titulo, columna, grupos, nombres }: { titulo: string; columna: string; grupos: Grupo[]; nombres: Record<string, string> }) {
+function Tarjeta({ c, antes }: { c: Cifra; antes: Cifra }) {
+  const cambio = antes.valor && c.valor !== null ? Math.round((c.valor / antes.valor - 1) * 100) : undefined;
   return (
-    <section className="tabla">
+    <div>
+      <dt>{c.nombre}</dt>
+      <dd><Numero de={corta(c)} /></dd>
+      <dd className="antes">{cambio !== undefined && <b>{cambio > 0 ? "▲ +" : cambio < 0 ? "▼ " : ""}{cambio}%</b>} Antes: <Numero de={corta(antes)} /></dd>
+      <dd className="explica">{c.explica}</dd>
+    </div>
+  );
+}
+
+function Barras({ titulo, explica, filas }: { titulo: string; explica: string; filas: { c: Cifra; extra: string }[] }) {
+  const mayor = Math.max(...filas.map((f) => f.c.valor ?? 0), 1);
+  return (
+    <section>
       <h2>{titulo}</h2>
-      <table><thead><tr><th>{columna}</th><th className="cifra">Pedidos</th><th className="cifra">Vendido</th></tr></thead>
-        <tbody>{grupos.map((g) => <tr key={g.clave}><td>{nombres[g.clave] ?? g.clave}</td><td className="cifra">{g.pedidos}</td><td className="cifra">{pesos(g.vendido)}</td></tr>)}</tbody></table>
+      <p className="explica">{explica}</p>
+      <ul className="barras">{filas.map(({ c, extra }) => (
+        <li key={c.clave}><Numero de={corta(c)}>
+          <span>{c.nombre}</span><small>{extra}</small><b>{legible(c.valor, c.formato)}</b>
+          <i aria-hidden="true"><i style={{ width: `${((c.valor ?? 0) / mayor) * 100}%` }} /></i>
+        </Numero></li>
+      ))}</ul>
     </section>
   );
 }
 
-export default async function PaginaVentas() {
+export default async function PaginaVentas({ searchParams }: { searchParams: Busqueda }) {
   const usuario = await exigirUsuario();
-  const db = base();
-  const [meses, productos, tipos, origenes, quienes, c] = await Promise.all([
-    ventasPorMes(db), masVendidos(db), ventasPor(db, "categoria"), ventasPor(db, "origen"), ventasPor(db, "tipo"), conversion(db),
-  ]);
-  const mes = hoyEnArgentina().slice(0, 7);
-  const actual = meses.find((m) => m.mes === mes) ?? { mes, pedidos: 0, vendido: 0 };
-  const mayor = Math.max(...meses.map((m) => m.vendido), 1);
+  const q = await leerDireccion(searchParams);
+  const v = await leerVentas(base(), q);
+  const { entraron, confirmados } = v.conversion;
   return (
     <div className="pantalla">
-      <div className="titulo"><div><h1>Ventas</h1><p className="tenue">Solo pedidos confirmados por una persona y con total cargado.</p></div>{puede(usuario.rol, "cargar") && <div className="botones"><a className="boton secundario" href="/api/exportar/pedidos">Descargar pedidos</a></div>}</div>
+      <div className="titulo">
+        <div><h1>Ventas</h1><p className="tenue">{fechas(v.periodo)}. Se compara con la misma cantidad de días de antes: {tramo(v.anterior)}. Tocá un número para ver sus pedidos.</p></div>
+        {puede(usuario.rol, "cargar") && <div className="botones"><a className="boton secundario" href="/api/exportar/pedidos">Descargar pedidos</a></div>}
+      </div>
+      <FiltrosTablero periodo={leerPeriodo(q, hoyEnArgentina())} />
       <dl className="numeros">
-        <div><dt>Vendido este mes</dt><dd>{pesos(actual.vendido)}</dd></div>
-        <div><dt>Pedidos confirmados este mes</dt><dd>{actual.pedidos}</dd></div>
-        <div><dt>Promedio por pedido</dt><dd>{actual.pedidos ? pesos(Math.round(actual.vendido / actual.pedidos)) : "Sin datos"}</dd></div>
-        <div><dt>Consultas que terminaron en venta, 30 días</dt><dd>{c.entraron ? `${c.confirmadas} de ${c.entraron}` : "Sin datos"}</dd></div>
-      </dl>
-      {meses.length ? (
-        <div className="metricas">
-          <section className="tabla">
-            <h2>Por mes</h2>
-            <table><thead><tr><th>Mes</th><th className="cifra">Pedidos</th><th className="cifra">Vendido</th><th className="ancha"></th></tr></thead>
-              <tbody>{meses.map((m) => (
-                <tr key={m.mes}><td>{mesLegible(m.mes)}</td><td className="cifra">{m.pedidos}</td><td className="cifra">{pesos(m.vendido)}</td>
-                  <td aria-hidden="true"><div className="barra-mes" style={{ width: `${(m.vendido / mayor) * 100}%` }} /></td></tr>
-              ))}</tbody></table>
-          </section>
-          <section className="tabla">
-            <h2>Lo más vendido en 12 meses</h2>
-            {productos.length ? (
-              <table><thead><tr><th>Producto</th><th className="cifra">Cant.</th><th className="cifra">Vendido</th></tr></thead>
-                <tbody>{productos.map((p) => <tr key={p.nombre}><td>{p.nombre}</td><td className="cifra">{p.cantidad}</td><td className="cifra">{pesos(p.vendido)}</td></tr>)}</tbody></table>
-            ) : <p className="vacio">Aparece cuando haya pedidos con productos cotizados.</p>}
-          </section>
-          <TablaGrupo titulo="Por tipo de pedido, 12 meses" columna="Tipo" grupos={tipos} nombres={ETIQUETAS} />
-          <TablaGrupo titulo="Por dónde entraron, 12 meses" columna="Entrada" grupos={origenes} nombres={ORIGENES} />
-          <TablaGrupo titulo="Particulares y empresas, 12 meses" columna="Cliente" grupos={quienes} nombres={{ ...TIPOS, sin_definir: "Sin definir" }} />
+        {(["vendido", "pedidos", "ticket", "envio"] as const).map((m) => <Tarjeta key={m} c={v.actual[m]} antes={v.antes[m]} />)}
+        <div>
+          <dt>Conversión</dt>
+          <dd><Numero de={corta(confirmados)}>{entraron.valor ? `${Math.round((confirmados.valor! / entraron.valor) * 100)}%` : "Sin datos"}</Numero></dd>
+          <dd className="antes"><Numero de={corta(confirmados)} /> de <Numero de={corta(entraron)} /></dd>
+          <dd className="explica">De los pedidos creados en esos días, cuántos hoy están confirmados o entregados. No cuenta reclamos, alergias ni comprobantes.</dd>
         </div>
-      ) : <p className="nada">Las métricas aparecen cuando se confirme el primer pedido.</p>}
+      </dl>
+      {(v.sinTotal.lista.length > 0 || v.diferencias.lista.length > 0) && (
+        <ul className="avisos">
+          {v.diferencias.lista.length > 0 && <li><Numero de={corta(v.diferencias)}>{cuantos(v.diferencias.lista.length)}</Numero> con un total que no coincide con sus productos. Diferencia: <b>{legible(v.diferencias.valor, "pesos")}</b>.</li>}
+          {v.sinTotal.lista.length > 0 && <li><Numero de={corta(v.sinTotal)}>{cuantos(v.sinTotal.lista.length)}</Numero> sin total cargado: no {v.sinTotal.lista.length === 1 ? "suma" : "suman"} en lo vendido.</li>}
+        </ul>
+      )}
+      {v.actual.pedidos.lista.length ? (
+        <>
+          <section className="bloque">
+            <h2>Evolución de lo vendido</h2>
+            <p className="explica">Según el día en que se confirmó el pago.</p>
+            <Evolucion columnas={v.evolucion.map((c) => ({ ...corta(c), eje: c.eje, pedidos: c.lista.length }))} />
+          </section>
+          <div className="metricas">
+            {v.grupos.map((g) => <Barras key={g.titulo} titulo={g.titulo} explica={g.explica} filas={g.cifras.map((c) => ({ c, extra: cuantos(c.lista.length) }))} />)}
+            <Barras titulo={v.productos.titulo} explica={v.productos.explica} filas={v.productos.cifras.map((c) => ({ c, extra: `${c.unidades.toLocaleString("es-AR")} u.` }))} />
+          </div>
+        </>
+      ) : <p className="nada">No hay pedidos confirmados en estos días.</p>}
+      <section className="bloque">
+        <h2>Embudo y tiempo por etapa</h2>
+        <p className="explica">De los pedidos creados en esos días, cuántos llegaron a cada etapa y cuánto estuvieron en ella, en promedio. Los perdidos cuentan hasta donde llegaron. El tiempo es solo de los que ya salieron de la etapa.</p>
+        <table className="embudo">
+          <thead><tr><th>Etapa</th><th className="cifra">Llegaron</th><th className="cifra">Del total</th><th className="ancha" /><th className="cifra">Tiempo promedio</th></tr></thead>
+          <tbody>{v.embudo.map(({ etapa, llegaron, tiempo }) => {
+            const parte = entraron.valor ? (llegaron.valor! / entraron.valor) * 100 : 0;
+            return (
+              <tr key={etapa}>
+                <td>{ESTADOS[etapa]}</td><td className="cifra"><Numero de={corta(llegaron)} /></td><td className="cifra">{Math.round(parte)}%</td>
+                <td aria-hidden="true"><div className="barra-mes" style={{ width: `${parte}%` }} /></td>
+                <td className="cifra">{tiempo ? <Numero de={corta(tiempo)} /> : ""}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </section>
     </div>
   );
 }

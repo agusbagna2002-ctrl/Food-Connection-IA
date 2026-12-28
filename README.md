@@ -1,11 +1,12 @@
 # Food Connection: CRM e IA de WhatsApp
 
-Una sola app con cuatro partes:
+Una sola app con cinco partes:
 
 - **Pedidos y consultas:** tablero con todo lo que entra por WhatsApp, por la web o a mano. La IA arma el pedido, pero solo una persona lo confirma, después de ver el pago acreditado.
 - **Clientes:** se cargan a mano (nombre y celular obligatorios), desde una planilla o solos cuando escriben, con los datos que traigan. Nadie se duplica: se reconoce por teléfono o mail.
 - **Productos:** de acá lee la IA. Se agregan, editan y eliminan productos y rubros. Un cambio de precio se usa en la respuesta siguiente.
-- **Ventas:** métricas de los pedidos confirmados.
+- **Operación:** qué hay que entregar y preparar según la fecha de cada pedido, y qué hay que revisar.
+- **Ventas:** métricas de los pedidos confirmados, comparadas con el período anterior.
 
 Los clientes piden desde el catálogo web o por WhatsApp; esta app recibe esos pedidos. Trae también una página propia para pedir (`/pedir`), que viene apagada y se prende con `PAGINA_PEDIDOS=si`.
 
@@ -114,6 +115,14 @@ En Ajustes, Propiedades, un administrador suma datos propios a clientes, pedidos
 - El nombre interno y el tipo no cambian después de crearla. Archivar una propiedad o una opción la oculta y conserva lo cargado.
 - Lo obligatorio se exige solo al cargar a mano (`validarCarga`). Lo que entra por WhatsApp, la web o una planilla nunca se frena.
 - La IA no las lee ni las escribe.
+
+## Tableros
+
+Operación y Ventas toman todo de `src/metricas.ts`, donde cada métrica está definida una sola vez con su explicación. El número sale de sumar su lista de pedidos, y al tocarlo se abre esa misma lista. Los filtros quedan en la dirección de la página, así que se puede guardar o compartir.
+
+- Lo vendido va por el día en que se confirmó el pago. El envío va aparte.
+- El embudo, la conversión y el tiempo por etapa van por el día en que entró el pedido. No cuentan reclamos, alergias ni comprobantes.
+- Si un total no coincide con la suma de sus productos, se muestra la diferencia. No se corrige sola.
 
 ## Permisos
 
