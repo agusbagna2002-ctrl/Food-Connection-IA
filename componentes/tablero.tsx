@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
-import { ETIQUETAS, NOMBRES } from "@/src/derivacion";
+import { ETIQUETAS, NOMBRES, tiposDePedido } from "@/src/derivacion";
 import { ESTADOS, type Estado } from "@/src/estados";
 import type { Consulta } from "@/src/panel";
 import { useBorrarPedido } from "./ficha-pedido";
@@ -24,6 +24,7 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
   const [texto, setTexto] = useState("");
   const [de, setDe] = useState("");
   const [tipo, setTipo] = useState("");
+  const [categoria, setCategoria] = useState("");
   const [llevando, setLlevando] = useState<Consulta>();
   const sensores = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -32,12 +33,14 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
   const filtradas = useMemo(() => {
     const palabras = plano(texto).split(/\s+/).filter(Boolean);
     return visibles.filter((c) => {
-      if ((de && c.responsable !== de) || (tipo && c.tipo !== tipo)) return false;
+      if ((de && c.responsable !== de) || (tipo && c.tipo !== tipo) || (categoria && c.categoria !== categoria)) return false;
       const t = palabras.length ? buscable(c) : "";
       return palabras.every((p) => t.includes(p));
     });
-  }, [visibles, texto, de, tipo]);
-  const hayFiltro = Boolean(texto || de || tipo || desde || hasta);
+  }, [visibles, texto, de, tipo, categoria]);
+  // Las alergias y los reclamos solo se ofrecen si hay alguno en el tablero.
+  const categorias = Object.assign(tiposDePedido(categoria), ...consultas.map((c) => ({ [c.categoria]: tipoDe(c) })));
+  const hayFiltro = Boolean(texto || de || tipo || categoria || desde || hasta);
 
   return (
     <div className="pantalla pedidos">
@@ -48,6 +51,10 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
       <div className="herramientas">
         <input type="search" aria-label="Buscar pedido" placeholder="Buscar por cliente, producto o detalle" value={texto} onChange={(e) => setTexto(e.target.value)} />
         <FiltroFechas hoy={hoy} desde={desde} hasta={hasta} />
+        <select aria-label="Tipo de pedido" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+          <option value="">Todos los tipos de pedido</option>
+          {Object.entries<string>(categorias).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+        </select>
         <select aria-label="Responsable" value={de} onChange={(e) => setDe(e.target.value)}>
           <option value="">Todos los responsables</option>
           {Object.entries(NOMBRES).map(([v, n]) => <option key={v} value={v}>{n}</option>)}

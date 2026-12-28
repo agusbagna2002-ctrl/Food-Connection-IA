@@ -82,7 +82,10 @@ export type Pedido = { medio_pago: string; detalle: Linea[]; total: number };
 export const pausarIA = (db: Base, contacto: string, horas: number, categoria: string) =>
   db.query("update contactos set pausado_hasta = now() + make_interval(hours => $2::int), derivado_a = $3 where id = $1", [contacto, horas, categoria]);
 
-/** Si ya hay una consulta nueva del mismo tema, la actualiza en vez de duplicarla en el tablero. */
+/**
+ * Con total arranca en "presupuestada" y sin total en "nueva", la cargue quien la cargue.
+ * Si ya hay una del mismo tema que nadie movió de etapa, la actualiza en vez de duplicarla en el tablero.
+ */
 export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string> {
   const { pedido } = c;
   if (c.categoria === "comprobante_o_pago") {
@@ -103,14 +106,16 @@ export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string>
       `update consultas set resumen = left(resumen || E'\\n' || $3::text, 4000), fecha_evento = coalesce($4::date, fecha_evento),
          personas = coalesce($5::int, personas), total = coalesce($6::int, total), medio_pago = coalesce($7, medio_pago),
          detalle = coalesce($8::jsonb, detalle), entrega = coalesce($9, entrega), horario = coalesce($10, horario),
-         direccion = coalesce($11, direccion), costo_envio = coalesce($12::int, costo_envio), tipo = coalesce($13, tipo), actualizado = now()
-       where id = (select id from consultas where contacto_id = $1 and categoria = $2 and estado = 'nueva' order by id desc limit 1)
+         direccion = coalesce($11, direccion), costo_envio = coalesce($12::int, costo_envio), tipo = coalesce($13, tipo), actualizado = now(),
+         estado = case when coalesce($6::int, total) > 0 then 'presupuestada' else estado end
+       where id = (select id from consultas where contacto_id = $1 and categoria = $2
+         and (estado = 'nueva' or estado = 'presupuestada' and not exists (select 1 from actividad where consulta_id = consultas.id and tipo = 'estado')) order by id desc limit 1)
        returning id::text`, datos);
     if (rows[0]) return rows[0].id;
   }
   return (await db.query<{ id: string }>(
-    `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, entrega, horario, direccion, costo_envio, tipo, responsable, origen)
-     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10, $11, $12::int, $13, $14, $15) returning id::text`,
+    `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, entrega, horario, direccion, costo_envio, tipo, responsable, origen, estado)
+     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10, $11, $12::int, $13, $14, $15, case when $6::int > 0 then 'presupuestada' else 'nueva' end) returning id::text`,
     [...datos, c.responsable, c.origen])).rows[0]!.id;
 }
 

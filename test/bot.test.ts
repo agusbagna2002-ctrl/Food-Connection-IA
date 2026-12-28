@@ -288,7 +288,7 @@ test("pedido desde el catálogo, con los campos que manda su formulario", async 
   expect(await mandar(pedido)).toBe(200);
   // El precio sale de nuestra base, no de lo que manda el navegador.
   expect((await tablero(db))[0]).toMatchObject({
-    contacto: "Ana", email: "ana@x.com", categoria: "pedido", responsable: "luca", estado: "nueva", fecha_evento: "2027-02-10", total: 37800, medio_pago: "efectivo",
+    contacto: "Ana", email: "ana@x.com", categoria: "pedido", responsable: "luca", estado: "presupuestada", fecha_evento: "2027-02-10", total: 37800, medio_pago: "efectivo",
     entrega: "envio", direccion: "Calle 123 · Piso 2 · Palermo", horario: "8 a 10 hs", costo_envio: 7500,
     resumen: "20 x Pinchos (BBQ)\nPaga en efectivo\nComentarios: Tocar timbre",
   });
@@ -437,6 +437,28 @@ test("clientes: apellido, DNI, CUIT y origen, completos o no", async () => {
   await guardarContacto(db, { nombre: "Eva Ruiz", telefono: "5491112340000" }, "manual");
   await guardarContacto(db, { nombre: "Eva", apellido: "Ruiz", telefono: "5491112340000" }, "planilla");
   expect((await buscarContactos(db, "eva", "", 1))[0]!.nombre).toBe("Eva Ruiz");
+});
+
+test("con total arranca en Presupuestada y sin total en Nueva, sin duplicarse", async () => {
+  const { id: contacto } = await guardarContacto(db, { nombre: "Ana", telefono: "5491112345678" }, "manual");
+  const cargar = (origen: "manual" | "whatsapp", total?: number) =>
+    crearConsulta(db, { contacto, categoria: "pedido", responsable: "luca", resumen: "x", origen, total });
+  const etapa = async (id: string) => (await filas("consultas")).find((c) => String(c.id) === id).estado;
+  expect(await etapa(await cargar("manual", 1500))).toBe("presupuestada");
+  await db.query("delete from consultas");
+  const id = await cargar("whatsapp");
+  expect(await etapa(id)).toBe("nueva");
+  // La IA lo cotiza después: es el mismo pedido, y sigue siéndolo si el cliente vuelve a escribir.
+  expect(await cargar("whatsapp", 2000)).toBe(id);
+  expect(await etapa(id)).toBe("presupuestada");
+  expect(await cargar("whatsapp")).toBe(id);
+  expect(await etapa(id)).toBe("presupuestada");
+  // Si una persona ya lo movió, lo nuevo entra aparte y no lo toca.
+  await cambiarEstado(db, id, "nueva", "Luca");
+  await cambiarEstado(db, id, "presupuestada", "Luca");
+  const otro = await cargar("whatsapp", 9000);
+  expect(otro).not.toBe(id);
+  expect((await filas("consultas")).find((c) => String(c.id) === id).total).toBe(2000);
 });
 
 test("alergias y reclamos no son tipos de pedido, pero los que hay conservan el suyo", () => {
