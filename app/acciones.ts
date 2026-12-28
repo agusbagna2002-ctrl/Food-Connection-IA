@@ -140,12 +140,15 @@ export async function editarConsulta(_: Aviso, f: FormData): Promise<Aviso> {
   const r = z.object({
     id, categoria: z.enum(CATEGORIAS), responsable: z.enum(responsables), resumen: z.string().trim().min(1, "El detalle no puede quedar vacío.").max(4000),
     fecha_evento: fecha, personas: entero, total: entero,
+    entrega: z.preprocess(vacioEsNada, z.enum(["retiro", "envio"]).nullable()), horario: texto(60), direccion: texto(300), costo_envio: entero,
   }).safeParse(Object.fromEntries(f));
   if (!r.success) return { error: primerError(r.error) };
   const d = r.data;
   await base().query(
-    `update consultas set categoria = $2, responsable = $3, resumen = $4, fecha_evento = $5::date, personas = $6, total = $7, actualizado = now() where id = $1`,
-    [d.id, d.categoria, d.responsable, d.resumen, d.fecha_evento, d.personas, d.total]);
+    `update consultas set categoria = $2, responsable = $3, resumen = $4, fecha_evento = $5::date, personas = $6, total = $7,
+       entrega = $8, horario = $9, direccion = $10, costo_envio = $11, actualizado = now() where id = $1`,
+    [d.id, d.categoria, d.responsable, d.resumen, d.fecha_evento, d.personas, d.total,
+      d.entrega, d.horario, d.direccion, d.costo_envio]);
   revalidatePath("/", "layout");
   return { ok: "Guardado." };
 }

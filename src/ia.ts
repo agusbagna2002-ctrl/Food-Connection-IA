@@ -6,12 +6,12 @@ import type { Negocio } from "./config";
 import { montos } from "./controles";
 import { cotizar, type Linea, type MedioPago } from "./cotizador";
 import { CATEGORIAS, type Categoria } from "./derivacion";
-import type { Base } from "./base";
+import type { Base, Entrega } from "./base";
 import { INSTRUCCIONES } from "./prompt";
 
 export type Turno = {
   texto: string;
-  derivar?: { categoria: Categoria; resumen: string; fecha_evento?: string; personas?: number };
+  derivar?: { categoria: Categoria; resumen: string; fecha_evento?: string; personas?: number; entrega?: Entrega; horario?: string; direccion?: string };
   datos: { nombre?: string; email?: string; empresa?: string };
   presupuesto?: { medio: MedioPago; lineas: Linea[]; total: number };
   montosPermitidos: Set<number>;
@@ -66,6 +66,9 @@ export async function responder(
       resumen: z.string().describe("Lo que necesita el cliente, con todos los datos que dio. Máximo 400 caracteres."),
       fecha_evento: z.iso.date().optional().describe("Año-mes-día, solo si el cliente la dijo."),
       personas: z.number().int().positive().max(100_000).optional(),
+      entrega: z.enum(["retiro", "envio"]).optional(),
+      horario: z.string().max(60).optional().describe("El que pidió el cliente, por ejemplo 10:00 hs."),
+      direccion: z.string().max(300).optional().describe("Solo para envíos: calle, número, piso y barrio."),
     }),
     run: (pedido) => {
       turno.derivar = pedido;

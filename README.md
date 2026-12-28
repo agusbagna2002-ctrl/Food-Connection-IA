@@ -59,23 +59,21 @@ La clave se define en `wp-config.php`: `define( 'FC_FORMULARIO_CLAVE', '...' );`
 
 ## Conectar el catálogo
 
-Todavía no está conectado. El catálogo tiene que mandar cada pedido a `/api/pedidos`, desde el servidor para que la clave no quede a la vista en el navegador:
+Todavía no está conectado. Esta app ya entiende los pedidos tal como los manda el formulario de cateringfc.club, así que alcanza con que su función `createOrder`, después de guardar el pedido, lo reenvíe igual como le llegó:
 
-```bash
-curl https://TU-DOMINIO/api/pedidos \
-  -H "Authorization: Bearer $FORMULARIO_CLAVE" -H "Content-Type: application/json" \
-  -d '{
-    "nombre": "Ana Ejemplo", "telefono": "11 1234-5678",
-    "entrega": "retiro", "medio_pago": "transferencia",
-    "items": [{ "id": "pinchos-pollo", "cantidad": 20 }]
-  }'
+```js
+await fetch("https://TU-DOMINIO/api/pedidos", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Authorization: `Bearer ${CLAVE}` }, // la misma que FORMULARIO_CLAVE
+  body: JSON.stringify(datosDelFormulario),
+});
 ```
 
-- `entrega` es `retiro` o `envio`, y `medio_pago` es `efectivo` o `transferencia`. `email`, `fecha` (AAAA-MM-DD) y `comentarios` son opcionales.
-- `id` es el mismo identificador de producto que usa el catálogo. `cantidad` va en unidades: 20 pinchos son una caja.
-- El total lo calcula esta app con sus precios. Si algo está mal, responde 422 con el motivo.
+Tiene que salir desde esa función y no desde la página, para que la clave no quede a la vista. `CLAVE` va como secreto en Base44.
 
-El pedido entra en "Nueva", a nombre de Luca, y crea la ficha del cliente si no existía.
+- Llegan nombre, teléfono, mail, fecha, retiro o envío, horario, dirección, costo de envío, comentarios y productos.
+- El total lo calcula esta app con sus precios, sin el envío. Si hay un servicio por persona o un producto que no conoce, el pedido entra igual, sin total, para que lo complete una persona.
+- El pedido aparece en "Nueva", a nombre de Luca, y crea la ficha del cliente si no existía.
 
 ## Reglas que cumple el código, aunque la IA se equivoque
 

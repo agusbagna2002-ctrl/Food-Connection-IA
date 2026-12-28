@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { MoverEstado } from "@/componentes/formularios";
-import { dia, ORIGENES, pesos } from "@/componentes/formato";
+import { dia, entregaLegible, ORIGENES, pesos } from "@/componentes/formato";
 import { ETIQUETAS, NOMBRES, type Categoria, type Responsable } from "@/src/derivacion";
 import { ESTADOS, tablero, type Estado } from "@/src/panel";
 import { base } from "@/src/servicios";
@@ -34,6 +34,7 @@ export default async function Tablero({ searchParams }: { searchParams: Promise<
                   <p className="tenue">{ETIQUETAS[c.categoria as Categoria] ?? c.categoria} · {ORIGENES[c.origen]}</p>
                   <p className="resumen">{c.resumen}</p>
                   <p>{c.total != null && <b>{pesos(c.total)}</b>}{c.fecha_evento && <span>Para el {dia(c.fecha_evento)}</span>}</p>
+                  {entregaLegible(c) && <p>{entregaLegible(c)}</p>}
                   <footer><span className="tenue">{NOMBRES[c.responsable as Responsable] ?? c.responsable}</span><MoverEstado id={c.id} estado={c.estado} opciones={ESTADOS} /></footer>
                 </article>
               ))}

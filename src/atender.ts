@@ -3,7 +3,7 @@ import * as base from "./base";
 import type { Negocio } from "./config";
 import { mencionaAlergia, montosInventados, pareceConfirmarPago } from "./controles";
 import { type Categoria, CATEGORIAS, destino, enlace, ETIQUETAS, NOMBRES } from "./derivacion";
-import { responder } from "./ia";
+import { responder, type Turno } from "./ia";
 import type { WhatsApp } from "./whatsapp";
 
 export type Servicios = { db: base.Base; claude: Anthropic; whatsapp: WhatsApp; negocio: Negocio };
@@ -73,13 +73,14 @@ async function contestar(s: Servicios, contactoId: string, texto: string): Promi
 
 async function derivar(
   s: Servicios, contacto: base.Contacto, categoria: Categoria, resumen: string, mensaje: string,
-  evento: { fecha_evento?: string; personas?: number } = {},
+  evento: Omit<NonNullable<Turno["derivar"]>, "categoria" | "resumen"> = {},
 ): Promise<void> {
   const { quien, telefono } = destino(categoria, s.negocio);
   await base.pausarIA(s.db, contacto.id, PAUSA_HORAS, categoria);
   const consulta = await base.crearConsulta(s.db, {
     contacto: contacto.id, categoria, responsable: quien, resumen: resumen.slice(0, 1000), origen: "whatsapp",
-    fecha_evento: evento.fecha_evento, personas: evento.personas, pedido: await base.ultimoPresupuesto(s.db, contacto.id),
+    fecha_evento: evento.fecha_evento, personas: evento.personas,
+    entrega: evento.entrega, horario: evento.horario, direccion: evento.direccion, pedido: await base.ultimoPresupuesto(s.db, contacto.id),
   });
   // El cliente recibe el enlace aunque falle el aviso interno.
   await mandar(s, contacto, `${mensaje}\n\nSeguí con ${NOMBRES[quien]} por acá 👇\n${enlace(categoria, telefono)}`.trim());

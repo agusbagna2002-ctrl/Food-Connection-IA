@@ -71,6 +71,11 @@ create table if not exists productos (
   orden integer not null default 100
 );
 
+alter table consultas add column if not exists entrega text check (entrega in ('retiro', 'envio'));
+alter table consultas add column if not exists horario text;      -- "10:00 hs" o "16 a 19 hs"
+alter table consultas add column if not exists direccion text;    -- a dónde se envía
+alter table consultas add column if not exists costo_envio integer; -- aparte del total
+
 alter table productos add column if not exists rubro text not null default 'Otros';
 
 create table if not exists usuarios (

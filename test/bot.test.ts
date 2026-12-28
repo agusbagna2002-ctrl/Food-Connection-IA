@@ -10,7 +10,8 @@ import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/co
 import { categoriaDeAsunto } from "../src/derivacion";
 import { recibirFormulario } from "../src/formulario";
 import { cambiarEstado, masVendidos, tablero, ventasPorMes } from "../src/panel";
-import { recibirPedidoExterno, recibirPedidoWeb } from "../src/pedido-web";
+import { recibirPedidoCatalogo } from "../src/pedido-catalogo";
+import { recibirPedidoWeb } from "../src/pedido-web";
 import { normalizarTelefono } from "../src/telefono";
 import { cerrarSesion, crearUsuario, ingresar, usuarioDeSesion } from "../src/usuarios";
 import { leerEntorno, leerNegocio } from "../src/config";
@@ -196,7 +197,7 @@ test("pedido completo: cotiza, avisa que pagó y recién una persona confirma", 
   guion = [
     usar("calcular_presupuesto", { items: [{ id: "promo-2", cantidad: 1 }], medio_pago: "efectivo" }),
     usar("guardar_datos", { nombre: "Ana Pérez", email: "ANA@x.com" }),
-    usar("derivar", { categoria: "pedido", resumen: "Pack de pernil", fecha_evento: "2027-01-20", personas: 20 }),
+    usar("derivar", { categoria: "pedido", resumen: "Pack de pernil", fecha_evento: "2027-01-20", personas: 20, entrega: "retiro", horario: "10:00 hs" }),
     texto("¡Anotado! Son $207.000 estimados."),
   ];
   await llega([msj("quiero el pack de pernil en efectivo, soy Ana Pérez")]);
@@ -205,7 +206,7 @@ test("pedido completo: cotiza, avisa que pagó y recién una persona confirma", 
   await llega([msj("ya transferí")]);
   let [c, ...resto] = await tablero(db);
   expect(resto).toHaveLength(0);
-  expect(c).toMatchObject({ contacto: "Ana Pérez", estado: "esperando_pago", total: 207000, fecha_evento: "2027-01-20", personas: 20, confirmado_por: null });
+  expect(c).toMatchObject({ contacto: "Ana Pérez", estado: "esperando_pago", total: 207000, fecha_evento: "2027-01-20", personas: 20, entrega: "retiro", horario: "10:00 hs", confirmado_por: null });
   expect(c!.detalle).toMatchObject([{ id: "promo-2", cantidad: 1 }]);
   expect(await ventasPorMes(db)).toEqual([]);
   await cambiarEstado(db, c!.id, "confirmada", "Luca");
@@ -264,16 +265,34 @@ test("pedido desde la página web: el total lo pone el servidor", async () => {
   expect(await tablero(db)).toHaveLength(2);
 });
 
-test("pedido desde el catálogo", async () => {
-  const mandar = (datos: object, clave = "k") => recibirPedidoExterno(
-    new Request("https://x", { method: "POST", headers: { authorization: `Bearer ${clave}` }, body: JSON.stringify(datos) }), "k", { db });
-  const pedido = { nombre: "Ana", telefono: "11 1234-5678", entrega: "retiro", medio_pago: "transferencia", items: [{ id: "pinchos-pollo", cantidad: 20 }] };
-  expect((await mandar(pedido, "otra")).status).toBe(401);
-  expect((await mandar({ ...pedido, items: [] })).status).toBe(422);
+test("pedido desde el catálogo, con los campos que manda su formulario", async () => {
+  const mandar = async (datos: object, clave = "k") => (await recibirPedidoCatalogo(
+    new Request("https://x", { method: "POST", headers: { authorization: `Bearer ${clave}` }, body: JSON.stringify(datos) }), "k", { db })).status;
+  const pinchos = { name: "Pinchos", qty: 20, price: 1, unit_price: 1, subtotal: "20", type: "producto", itemType: "product", catalog_id: "pinchos-pollo", flavors: ["BBQ"] };
+  const pedido = {
+    client_name: "Ana", client_phone: "11 1234-5678", client_email: "ana@x.com", event_date: "2027-02-10", delivery_type: "envio",
+    delivery_address: "Calle 123 · Piso 2 · Palermo", delivery_schedule: "8 a 10 hs", delivery_cost: 7500, notes: "Tocar timbre",
+    items_summary: "x", items_detail: { "pinchos-pollo": pinchos }, cash_on_delivery: true, status: "pendiente", include_delivery_in_total: false,
+  };
+  expect(await mandar(pedido, "otra")).toBe(401);
+  expect(await mandar({ ...pedido, items_detail: {} })).toBe(400);
   expect(await tablero(db)).toHaveLength(0);
-  const r = await mandar(pedido);
-  expect([r.status, await r.json()]).toEqual([200, { ok: true, total: 42000 }]);
-  expect((await tablero(db))[0]).toMatchObject({ categoria: "pedido", responsable: "luca", estado: "nueva" });
+
+  expect(await mandar(pedido)).toBe(200);
+  // El precio sale de nuestra base, no de lo que manda el navegador.
+  expect((await tablero(db))[0]).toMatchObject({
+    contacto: "Ana", email: "ana@x.com", categoria: "pedido", responsable: "luca", estado: "nueva", fecha_evento: "2027-02-10", total: 37800, medio_pago: "efectivo",
+    entrega: "envio", direccion: "Calle 123 · Piso 2 · Palermo", horario: "8 a 10 hs", costo_envio: 7500,
+    resumen: "20 x Pinchos (BBQ)\nPaga en efectivo\nComentarios: Tocar timbre",
+  });
+
+  // Otro pedido del mismo cliente entra aparte. Un servicio por persona o un producto desconocido quedan sin total.
+  const retiro = { ...pedido, client_email: null, event_date: null, delivery_type: "retiro", delivery_address: null, delivery_schedule: "10:00 hs", delivery_cost: 0, notes: null, cash_on_delivery: false };
+  expect(await mandar({ ...retiro, items_detail: { "svc-catering": { name: "Catering", qty: 1, pax: 50, price: 900000, catalog_id: "svc-catering", itemType: "service" } } })).toBe(200);
+  expect(await mandar({ ...retiro, client_phone: "123", items_detail: { nuevo: { name: "Algo nuevo", qty: 1 } } })).toBe(200);
+  const [raro, servicio] = (await tablero(db)).filter((c) => c.entrega === "retiro");
+  expect(servicio).toMatchObject({ contacto: "Ana", personas: 50, total: null, horario: "10:00 hs", costo_envio: null });
+  expect(raro).toMatchObject({ total: null, telefono: null, resumen: expect.stringContaining("Teléfono para revisar: 123") });
 });
 
 test("usuarios: entra, sale y se bloquea", async () => {

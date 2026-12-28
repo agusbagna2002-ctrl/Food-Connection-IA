@@ -1,5 +1,5 @@
 // Consultas a la base que usa el panel.
-import type { Base } from "./base";
+import type { Base, Entrega } from "./base";
 import type { Linea } from "./cotizador";
 
 export const ESTADOS = {
@@ -9,13 +9,14 @@ export const ESTADOS = {
 export type Estado = keyof typeof ESTADOS;
 
 export type Consulta = {
-  id: string; contacto_id: string; contacto: string; telefono: string | null; categoria: string; responsable: string; resumen: string;
+  id: string; contacto_id: string; contacto: string; telefono: string | null; email: string | null; categoria: string; responsable: string; resumen: string;
   fecha_evento: string | null; personas: number | null; medio_pago: string | null; detalle: Linea[] | null; total: number | null;
+  entrega: Entrega | null; horario: string | null; direccion: string | null; costo_envio: number | null;
   origen: string; estado: Estado; creado: Date; confirmado_por: string | null; confirmado_en: Date | null;
 };
 const NOMBRE = "coalesce(c.nombre, c.nombre_whatsapp, c.telefono, c.email, 'Sin nombre')";
-const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, q.categoria, q.responsable, q.resumen,
-  q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en
+const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen,
+  q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.entrega, q.horario, q.direccion, q.costo_envio, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en
   from consultas q join contactos c on c.id = q.contacto_id`;
 
 /** Tablero: lo abierto, más lo cerrado en los últimos 30 días. */

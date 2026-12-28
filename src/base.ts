@@ -69,7 +69,11 @@ export const respuestasDelDia = async (db: Base, id: string): Promise<number> =>
 export type NuevaConsulta = {
   contacto: string; categoria: string; responsable: string; resumen: string; origen: "manual" | "whatsapp" | "formulario";
   fecha_evento?: string | null; personas?: number | null; total?: number | null; pedido?: Pedido;
+  entrega?: Entrega | null; horario?: string | null; direccion?: string | null; costo_envio?: number | null;
+  /** Un pedido web ya viene completo: entra aparte aunque el cliente tenga otro abierto. */
+  aparte?: boolean;
 };
+export type Entrega = "retiro" | "envio";
 export type Pedido = { medio_pago: string; detalle: Linea[]; total: number };
 
 export const pausarIA = (db: Base, contacto: string, horas: number, categoria: string) =>
@@ -89,19 +93,21 @@ export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string>
   const datos = [
     c.contacto, c.categoria, c.resumen, c.fecha_evento ?? null, c.personas ?? null, pedido?.total ?? c.total ?? null,
     pedido?.medio_pago ?? null, pedido ? JSON.stringify(pedido.detalle) : null,
+    c.entrega ?? null, c.horario || null, c.direccion || null, c.costo_envio ?? null,
   ];
-  if (c.origen !== "manual") {
+  if (c.origen !== "manual" && !c.aparte) {
     const { rows } = await db.query<{ id: string }>(
       `update consultas set resumen = left(resumen || E'\\n' || $3::text, 4000), fecha_evento = coalesce($4::date, fecha_evento),
          personas = coalesce($5::int, personas), total = coalesce($6::int, total), medio_pago = coalesce($7, medio_pago),
-         detalle = coalesce($8::jsonb, detalle), actualizado = now()
+         detalle = coalesce($8::jsonb, detalle), entrega = coalesce($9, entrega), horario = coalesce($10, horario),
+         direccion = coalesce($11, direccion), costo_envio = coalesce($12::int, costo_envio), actualizado = now()
        where id = (select id from consultas where contacto_id = $1 and categoria = $2 and estado = 'nueva' order by id desc limit 1)
        returning id::text`, datos);
     if (rows[0]) return rows[0].id;
   }
   return (await db.query<{ id: string }>(
-    `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, responsable, origen)
-     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10) returning id::text`,
+    `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, entrega, horario, direccion, costo_envio, responsable, origen)
+     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10, $11, $12::int, $13, $14) returning id::text`,
     [...datos, c.responsable, c.origen])).rows[0]!.id;
 }
 

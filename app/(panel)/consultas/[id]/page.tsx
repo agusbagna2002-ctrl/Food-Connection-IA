@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { moverConsulta } from "@/app/acciones";
 import { Campo, Formulario, MoverEstado } from "@/componentes/formularios";
-import { diaYHora, ORIGENES, pesos, telefonoLegible } from "@/componentes/formato";
+import { dia, diaYHora, entregaLegible, ORIGENES, pesos, telefonoLegible } from "@/componentes/formato";
 import { ETIQUETAS, NOMBRES } from "@/src/derivacion";
 import { ESTADOS, verConsulta } from "@/src/panel";
 import { base } from "@/src/servicios";
@@ -33,7 +33,9 @@ export default async function Consulta({ params }: { params: Promise<{ id: strin
                 <tbody>{c.detalle.map((l) => <tr key={l.id}><td>{l.nombre}</td><td>{l.cantidad}</td><td>{pesos(l.precio)}</td><td>{pesos(l.subtotal)}</td></tr>)}</tbody>
               </table>
             ) : <p className="tenue">Sin productos cotizados.</p>}
-            <p className="total">Total <b>{pesos(c.total)}</b>{c.medio_pago && ` en ${c.medio_pago}`}</p>
+            <p className="total">Total <b>{pesos(c.total)}</b>{c.medio_pago && ` en ${c.medio_pago}`}{c.costo_envio ? `, más ${pesos(c.costo_envio)} de envío` : ""}</p>
+            {entregaLegible(c) && <p>{entregaLegible(c)}{c.fecha_evento && ` · ${dia(c.fecha_evento)}`}</p>}
+            {c.email && <p><a href={`mailto:${c.email}`}>{c.email}</a></p>}
           </section>
           <section className="caja">
             <h2>Estado</h2>
@@ -61,7 +63,15 @@ export default async function Consulta({ params }: { params: Promise<{ id: strin
               <Campo etiqueta="Fecha" name="fecha_evento" type="date" defaultValue={c.fecha_evento ?? ""} />
               <Campo etiqueta="Personas" name="personas" inputMode="numeric" defaultValue={c.personas ?? ""} />
             </div>
-            <Campo etiqueta="Total ($)" name="total" inputMode="numeric" defaultValue={c.total ?? ""} />
+            <div className="fila">
+              <label>Entrega<select name="entrega" defaultValue={c.entrega ?? ""}><option value="">Sin definir</option><option value="retiro">Retiro en San Telmo</option><option value="envio">Envío a domicilio</option></select></label>
+              <Campo etiqueta="Horario" name="horario" maxLength={60} defaultValue={c.horario ?? ""} />
+            </div>
+            <Campo etiqueta="Dirección de envío" name="direccion" maxLength={300} defaultValue={c.direccion ?? ""} />
+            <div className="fila">
+              <Campo etiqueta="Costo de envío ($)" name="costo_envio" inputMode="numeric" defaultValue={c.costo_envio ?? ""} />
+              <Campo etiqueta="Total sin envío ($)" name="total" inputMode="numeric" defaultValue={c.total ?? ""} />
+            </div>
           </Formulario>
         </section>
       </div>
