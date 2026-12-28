@@ -4,6 +4,7 @@ import { createContext, startTransition, useCallback, useContext, useEffect, use
 import { useRouter } from "next/navigation";
 import { deshacer, moverConsulta, type Respuesta } from "@/app/acciones";
 import { ESTADOS, type Estado } from "@/src/estados";
+import { puede, type Permiso, type Rol } from "@/src/permisos";
 
 type Destino = { pedido?: string; cliente?: string; producto?: string; rubro?: string; propiedad?: string; de?: string; nuevo?: "pedido" | "cliente" | "producto" | "persona" | "propiedad"; para?: string; asociar?: string; luego?: "pedido" };
 type Pregunta = { titulo: string; texto: string; boton: string; /** Corre con el diálogo abierto: se cierra recién cuando el servidor confirmó. */ accion(elegido: string): Promise<boolean>;
@@ -14,6 +15,8 @@ type Panel = {
   /** Abre algo en el panel lateral, sin salir de la página. */
   abrir(d: Destino): void;
   cerrar(): void;
+  /** Para mostrar solo lo que esta persona puede hacer. El control de verdad está en el servidor. */
+  puede(permiso: Permiso): boolean;
   avisar(a: Aviso): void;
   preguntar(p: Pregunta): void;
   /** Corre una acción del servidor. Si falla avisa y devuelve undefined. */
@@ -38,7 +41,7 @@ export function rutaDe(d: Destino, actual = ""): string {
   return `?${q}`;
 }
 
-export function ProveedorPanel({ children }: { children: ReactNode }) {
+export function ProveedorPanel({ rol, children }: { rol: Rol; children: ReactNode }) {
   const router = useRouter();
   const [version, setVersion] = useState(0);
   const [aviso, setAviso] = useState<Aviso>();
@@ -108,8 +111,8 @@ export function ProveedorPanel({ children }: { children: ReactNode }) {
       } else if (VENDIDO.includes(de) && !VENDIDO.includes(a)) await guardar();
       else envolver(async () => void (await guardar()));
     };
-    return { abrir, cerrar: () => abrir({}), avisar: setAviso, preguntar: setPregunta, hacer, mover, reintentar: () => setVersion((v) => v + 1) };
-  }, [abrir]);
+    return { abrir, puede: (permiso: Permiso) => puede(rol, permiso), cerrar: () => abrir({}), avisar: setAviso, preguntar: setPregunta, hacer, mover, reintentar: () => setVersion((v) => v + 1) };
+  }, [abrir, rol]);
 
   return (
     <Contexto value={useMemo(() => ({ ...panel, version }), [panel, version])}>

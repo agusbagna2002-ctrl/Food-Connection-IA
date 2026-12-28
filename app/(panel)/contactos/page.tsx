@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { BotonNuevoCliente, ListaClientes } from "@/componentes/lista-clientes";
+import { BotonesClientes, ListaClientes } from "@/componentes/lista-clientes";
 import type { Filtros } from "@/src/propiedades";
 import { propiedadesDe } from "@/src/propiedades-base";
 import { buscarContactos, fuentes, POR_PAGINA } from "@/src/panel";
@@ -24,11 +23,7 @@ export default async function Contactos({ searchParams }: { searchParams: Promis
     <div className="pantalla">
       <div className="titulo">
         <h1>Clientes</h1>
-        <div className="botones">
-          <Link className="boton secundario" href="/contactos/importar">Importar planilla</Link>
-          <a className="boton secundario" href="/api/exportar/contactos">Descargar</a>
-          <BotonNuevoCliente />
-        </div>
+        <BotonesClientes />
       </div>
       <ListaClientes filas={filas.slice(0, POR_PAGINA)} hayMas={filas.length > POR_PAGINA} filtros={{ q, origen, tipo, p }} propiedades={propiedades} propios={propios} fuentes={usadas} />
     </div>

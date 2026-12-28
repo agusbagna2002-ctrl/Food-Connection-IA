@@ -18,7 +18,7 @@ const buscable = (c: Consulta) =>
   plano([c.contacto, c.empresa, c.telefono, c.email, c.resumen, productosDe(c), tipoDe(c), c.direccion].filter(Boolean).join(" "));
 
 export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consultas: Consulta[]; propiedades: Propiedad[]; hoy: string; desde?: string; hasta?: string }) {
-  const { abrir, mover } = usePanel();
+  const { abrir, mover, puede } = usePanel();
   const [pasando, pasar] = useTransition();
   // La tarjeta cambia de columna al soltarla. Si el servidor falla, vuelve sola.
   const [visibles, adelantar] = useOptimistic(consultas, (todas, m: { id: string; estado: Estado }) =>
@@ -50,7 +50,7 @@ export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consult
     <div className="pantalla pedidos">
       <div className="titulo">
         <h1>Pedidos</h1>
-        <button onClick={() => abrir({ nuevo: "pedido" })}>Nuevo pedido</button>
+        {puede("cargar") && <button onClick={() => abrir({ nuevo: "pedido" })}>Nuevo pedido</button>}
       </div>
       <div className="herramientas">
         <input type="search" aria-label="Buscar pedido" placeholder="Buscar por cliente, producto o detalle" value={texto} onChange={(e) => setTexto(e.target.value)} />
@@ -87,7 +87,7 @@ export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consult
         }}
       >
         {!consultas.length && !hayFiltro && (
-          <p className="nada">Todavía no hay pedidos. Los de WhatsApp y la web aparecen solos, y con <b>Nuevo pedido</b> los cargás a mano.</p>
+          <p className="nada">Todavía no hay pedidos. Los de WhatsApp y la web aparecen solos{puede("cargar") && <>, y con <b>Nuevo pedido</b> los cargás a mano</>}.</p>
         )}
         <div className="tablero" aria-busy={pasando}>
           {(Object.entries(ESTADOS) as [Estado, string][]).map(([estado, nombre]) => (
@@ -101,6 +101,7 @@ export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consult
 }
 
 function Columna({ estado, nombre, consultas, hayFiltro }: { estado: Estado; nombre: string; consultas: Consulta[]; hayFiltro: boolean }) {
+  const { puede } = usePanel();
   const { setNodeRef, isOver } = useDroppable({ id: estado });
   const suma = consultas.reduce((s, c) => s + (c.total ?? 0), 0);
   return (
@@ -109,28 +110,29 @@ function Columna({ estado, nombre, consultas, hayFiltro }: { estado: Estado; nom
       <p className="suma">{suma > 0 && pesos(suma)}</p>
       <div className="pila">
       {consultas.map((c) => <Arrastrable key={c.id} c={c} />)}
-      {!consultas.length && <p className="vacio">{hayFiltro ? "Nada con este filtro" : "Soltá un pedido acá"}</p>}
+      {!consultas.length && <p className="vacio">{hayFiltro ? "Nada con este filtro" : puede("cargar") ? "Soltá un pedido acá" : "Sin pedidos"}</p>}
       </div>
     </section>
   );
 }
 
 function Arrastrable({ c }: { c: Consulta }) {
-  const { setNodeRef, listeners, isDragging } = useDraggable({ id: c.id });
+  const { puede } = usePanel();
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: c.id, disabled: !puede("cargar") });
   return <div ref={setNodeRef} {...listeners} className={isDragging ? "en-vuelo" : undefined}><Tarjeta c={c} /></div>;
 }
 
 function Tarjeta({ c, flota }: { c: Consulta; flota?: boolean }) {
-  const { abrir } = usePanel();
+  const { abrir, puede } = usePanel();
   const borrar = useBorrarPedido();
   const productos = productosDe(c);
   return (
     <article className={flota ? "flota" : undefined} onClick={() => abrir({ pedido: c.id })}>
       <button className="nombre" onClick={(e) => { e.stopPropagation(); abrir({ pedido: c.id }); }}>{c.contacto}</button>
-      <button
+      {puede("borrar") && <button
         className="cruz" aria-label={`Eliminar pedido de ${c.contacto}`} title="Eliminar pedido"
         onClick={(e) => { e.stopPropagation(); borrar(c); }}
-      >×</button>
+      >×</button>}
       <p className="tenue">{tipoDe(c)}{c.tipo && <em className={`chip ${c.tipo}`}>{TIPOS[c.tipo]}</em>}</p>
       {(productos || c.resumen) && <p className="resumen">{productos || c.resumen}</p>}
       {c.total != null && <p><b>{pesos(c.total)}</b></p>}

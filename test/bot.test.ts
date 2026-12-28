@@ -24,7 +24,8 @@ import { recibirPedidoCatalogo } from "../src/pedido-catalogo";
 import { crearTablas, hayUsuarios, preparar } from "../src/preparacion";
 import { recibirPedidoWeb } from "../src/pedido-web";
 import { normalizarTelefono } from "../src/telefono";
-import { agregarAlEquipo, cerrarSesion, crearUsuario, equipo, ingresar, usuarioDeSesion } from "../src/usuarios";
+import { puede, ROLES, type Permiso, type Rol } from "../src/permisos";
+import { agregarAlEquipo, cambiarRol, cerrarSesion, crearUsuario, equipo, ingresar, quitarDelEquipo, usuarioDeSesion } from "../src/usuarios";
 import { leerEntorno, leerNegocio } from "../src/config";
 import { mencionaAlergia, montos, pareceConfirmarPago } from "../src/controles";
 import { cotizar } from "../src/cotizador";
@@ -309,9 +310,9 @@ test("pedido desde el catálogo, con los campos que manda su formulario", async 
 });
 
 test("usuarios: entra, sale y se bloquea", async () => {
-  await crearUsuario(db, "Luca@x.com", "Luca", "una-clave-larga");
+  await crearUsuario(db, "Luca@x.com", "Luca", "una-clave-larga", "data_entry");
   const token = await ingresar(db, "luca@x.com", "una-clave-larga");
-  expect(await usuarioDeSesion(db, token!)).toEqual({ nombre: "Luca" });
+  expect(await usuarioDeSesion(db, token!)).toEqual({ id: expect.any(String), nombre: "Luca", rol: "data_entry" });
   await cerrarSesion(db, token!);
   expect(await usuarioDeSesion(db, token!)).toBeUndefined();
   expect(await ingresar(db, "nadie@x.com", "una-clave-larga")).toBeUndefined();
@@ -332,8 +333,9 @@ test("preparar: pide la clave de Vercel y se cierra con el primer usuario", asyn
   expect(await preparar(datos, db)).toBeUndefined();
   expect(await ingresar(db, "ana@x.com", "una-clave-larga")).toBeTruthy();
   expect(await preparar({ ...datos, email: "otro@x.com" }, db)).toContain("ya tiene usuarios");
-  expect(await equipo(db)).toEqual([{ nombre: "Ana", email: "ana@x.com" }]);
-  const nueva = await agregarAlEquipo(db, "ana@x.com", "Ana");
+  expect(await equipo(db)).toEqual([{ id: expect.any(String), nombre: "Ana", email: "ana@x.com", rol: "administrador" }]);
+  const nueva = await agregarAlEquipo(db, "ana@x.com", "Ana", "lector");
+  expect((await equipo(db))[0]!.rol).toBe("administrador"); // cambiarle la contraseña no le cambia el permiso
   expect(await ingresar(db, "ana@x.com", "una-clave-larga")).toBeUndefined();
   expect(await ingresar(db, "ana@x.com", nueva)).toBeTruthy();
   vi.unstubAllEnvs();
@@ -353,6 +355,7 @@ const NUEVAS = ["apellido", "dni", "cuit", "fuente"];
 test("una base en uso se pone al día sin perder nada", async () => {
   // Como estaba antes: sin las columnas ni la tabla nuevas.
   await db.query("drop table propiedades, cambios, actividad");
+  await db.query("alter table usuarios drop column rol");
   for (const t of ["contactos", "consultas", "productos"]) await db.query(`alter table ${t} drop column propiedades`);
   await db.query("drop table rubros cascade");
   for (const c of NUEVAS) await db.query(`alter table contactos drop column ${c}`);
@@ -549,6 +552,7 @@ test("historial: los productos y el cambio de nombre de un rubro", async () => {
 test("propiedades: se suman a la base que ya está publicada, sin tocar el historial", async () => {
   const contacto = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
   await db.query("drop table propiedades");
+  await db.query("alter table usuarios drop column rol");
   for (const t of ["contactos", "consultas", "productos"]) await db.query(`alter table ${t} drop column propiedades`);
   const [antes, cambios] = [await filas("contactos"), await filas("cambios")];
   await actualizarTablas(db);
@@ -678,6 +682,64 @@ test("propiedades: en la descarga va una columna por cada una, con nombres legib
   const tope = await propiedad("moneda", { etiqueta: "Tope" });
   const csv = aCsv(paraDescargar([zonas, tope], [{ id: 1, propiedades: {} }, { id: 2, propiedades: { zonas: ["norte", "sur"], tope: 5000, archivada: "x" } }]));
   expect(csv.replace("\uFEFF", "").split("\r\n")).toEqual(["id,zonas,tope", "1,,", '2,"Norte, Sur",5000']);
+});
+
+test("permisos: qué puede cada uno", () => {
+  const de = (rol: Rol) => (["cargar", "borrar", "ajustes"] as Permiso[]).filter((p) => puede(rol, p));
+  expect(Object.keys(ROLES)).toEqual(["administrador", "data_entry", "lector"]);
+  expect(de("administrador")).toEqual(["cargar", "borrar", "ajustes"]);
+  expect(de("data_entry")).toEqual(["cargar"]);
+  expect(de("lector")).toEqual([]);
+});
+
+test("permisos: quienes ya usaban la app quedan como administradores, y los nuevos con el suyo", async () => {
+  await db.query("alter table usuarios drop column rol");
+  await db.query("insert into usuarios (email, nombre, clave) values ('ana@x.com', 'Ana', 'x:y'), ('luca@x.com', 'Luca', 'x:y')");
+  const antes = await filas("usuarios");
+  await Promise.all([actualizarTablas(db), actualizarTablas(db)]);
+  expect(await filas("usuarios")).toEqual(antes.map((u) => ({ ...u, rol: "administrador" })));
+  await agregarAlEquipo(db, "sol@x.com", "Sol", "data_entry");
+  await actualizarTablas(db);
+  expect((await equipo(db)).map((p) => p.rol)).toEqual(["administrador", "administrador", "data_entry"]);
+  await expect(db.query("update usuarios set rol = 'otro'")).rejects.toThrow();
+});
+
+test("permisos: el cambio vale en el momento y siempre queda un administrador", async () => {
+  await crearUsuario(db, "ana@x.com", "Ana", "una-clave-larga", "administrador");
+  await crearUsuario(db, "luca@x.com", "Luca", "una-clave-larga", "data_entry");
+  const [ana, luca] = (await equipo(db)).map((p) => p.id) as [string, string];
+  const token = (await ingresar(db, "luca@x.com", "una-clave-larga"))!;
+  expect(await cambiarRol(db, ana, "lector")).toBe(false);
+  expect(await quitarDelEquipo(db, ana)).toBe(false);
+  expect(await cambiarRol(db, ana, "administrador")).toBe(true);
+  expect(await cambiarRol(db, luca, "lector")).toBe(true);
+  expect((await usuarioDeSesion(db, token))!.rol).toBe("lector");
+  expect(await cambiarRol(db, luca, "administrador")).toBe(true);
+  // Los dos a la vez: uno solo puede dejar de serlo.
+  expect((await Promise.all([cambiarRol(db, ana, "lector"), quitarDelEquipo(db, luca)])).filter(Boolean)).toHaveLength(1);
+  expect((await equipo(db)).filter((p) => p.rol === "administrador")).toHaveLength(1);
+});
+
+test("permisos: a quien se saca del equipo se le corta la sesión", async () => {
+  await crearUsuario(db, "ana@x.com", "Ana", "una-clave-larga", "administrador");
+  await crearUsuario(db, "luca@x.com", "Luca", "una-clave-larga", "lector");
+  const token = (await ingresar(db, "luca@x.com", "una-clave-larga"))!;
+  expect(await quitarDelEquipo(db, (await equipo(db))[1]!.id)).toBe(true);
+  expect(await usuarioDeSesion(db, token)).toBeUndefined();
+  expect(await ingresar(db, "luca@x.com", "una-clave-larga")).toBeUndefined();
+});
+
+test("permisos: cada acción del panel controla el suyo antes de hacer nada", async () => {
+  const PUBLICAS = ["entrar", "preparar", "salir", "enviarPedido"];
+  const acciones = (await readFile("app/acciones.ts", "utf8")).split(/^export async function /m).slice(1);
+  const control = Object.fromEntries(acciones.map((a) => [
+    a.match(/^\w+/)![0],
+    a.match(/\{\n  const usuario = await exigirPermiso\("(\w+)"\);\n  if \(usuario\.error !== undefined\) return usuario;\n/)?.[1],
+  ]));
+  expect(Object.keys(control).filter((n) => !control[n]).sort()).toEqual([...PUBLICAS].sort());
+  const con = (p: Permiso) => Object.keys(control).filter((n) => control[n] === p).sort();
+  expect(con("borrar")).toEqual(["borrarContacto", "borrarPedido", "borrarProducto", "eliminarRubro"]);
+  expect(con("ajustes")).toEqual(["agregarPersona", "agregarPropiedad", "archivar", "cambiarPermiso", "cambiarPropiedad", "ordenar", "quitarPersona"]);
 });
 
 test("nadie escribe en pedidos, clientes o productos sin dejar registro", async () => {

@@ -69,12 +69,17 @@ create table if not exists propiedades (
 alter table contactos add column if not exists propiedades jsonb not null default '{}';
 alter table consultas add column if not exists propiedades jsonb not null default '{}';
 alter table productos add column if not exists propiedades jsonb not null default '{}';
+
+-- quienes ya estaban quedan como administradores; de ahí en más, si no se dice otra cosa, lector
+alter table usuarios add column if not exists rol text not null default 'administrador' check (rol in ('administrador', 'data_entry', 'lector'));
+alter table usuarios alter column rol set default 'lector';
 `;
 
 /** Pone al día una base ya creada. Si todavía no hay tablas no hace nada: las crea /preparar. */
 export async function actualizarTablas(db: Base): Promise<void> {
   const { rows } = await db.query<{ creada: boolean; al_dia: boolean }>(
-    "select to_regclass('contactos') is not null as creada, to_regclass('propiedades') is not null as al_dia");
+    `select to_regclass('contactos') is not null as creada,
+       exists (select 1 from pg_attribute where attrelid = to_regclass('usuarios') and attname = 'rol' and not attisdropped) as al_dia`);
   if (!rows[0]!.creada || rows[0]!.al_dia) return;
   // Postgres corre todo este texto como una sola transacción. El candado evita que dos servidores lo hagan a la vez.
   await db.query(`select pg_advisory_xact_lock(731001); ${CAMBIOS}`);

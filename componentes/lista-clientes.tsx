@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { FilaContacto } from "@/src/panel";
 import type { Filtros as Propios, Propiedad } from "@/src/propiedades";
@@ -12,7 +13,7 @@ import { usePanel } from "./panel";
 type Filtros = { q: string; origen: string; tipo: string; p: number };
 
 export function ListaClientes({ filas, hayMas, filtros, fuentes, propiedades, propios }: { propiedades: Propiedad[]; propios: Propios; filas: FilaContacto[]; hayMas: boolean; filtros: Filtros; fuentes: string[] }) {
-  const { abrir } = usePanel();
+  const { abrir, puede } = usePanel();
   const borrar = useBorrarCliente();
   const router = useRouter();
   const [buscando, buscar] = useTransition();
@@ -58,7 +59,7 @@ export function ListaClientes({ filas, hayMas, filtros, fuentes, propiedades, pr
                 <td>{c.tipo && <em className={`chip ${c.tipo}`}>{TIPOS[c.tipo]}</em>}</td>
                 <td className="tel">{telefonoLegible(c.telefono)}</td><td>{c.email}</td><td>{c.empresa}</td>
                 <td>{c.fuente ?? ORIGENES[c.origen]}</td><td>{c.consultas || ""}</td><td>{c.comprado ? pesos(c.comprado) : ""}</td>
-                <td><button className="cruz" aria-label={`Eliminar a ${c.nombre}`} title="Eliminar cliente" onClick={(e) => { e.stopPropagation(); borrar({ id: c.id, nombre: c.nombre, pedidos: c.consultas }); }}>×</button></td>
+                <td>{puede("borrar") && <button className="cruz" aria-label={`Eliminar a ${c.nombre}`} title="Eliminar cliente" onClick={(e) => { e.stopPropagation(); borrar({ id: c.id, nombre: c.nombre, pedidos: c.consultas }); }}>×</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -73,7 +74,14 @@ export function ListaClientes({ filas, hayMas, filtros, fuentes, propiedades, pr
   );
 }
 
-export function BotonNuevoCliente() {
-  const { abrir } = usePanel();
-  return <button onClick={() => abrir({ nuevo: "cliente" })}>Nuevo cliente</button>;
+export function BotonesClientes() {
+  const { abrir, puede } = usePanel();
+  if (!puede("cargar")) return null;
+  return (
+    <div className="botones">
+      <Link className="boton secundario" href="/contactos/importar">Importar planilla</Link>
+      <a className="boton secundario" href="/api/exportar/contactos">Descargar</a>
+      <button onClick={() => abrir({ nuevo: "cliente" })}>Nuevo cliente</button>
+    </div>
+  );
 }

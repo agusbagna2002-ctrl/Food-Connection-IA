@@ -19,7 +19,7 @@ Todo se hace desde el navegador, sin terminal:
 4. En Deployments, abrir el menú del último y elegir Redeploy: las variables nuevas valen recién desde ahí.
 5. Abrir la app. Mientras no haya usuarios, lleva a `/preparar`, que pide la clave inicial, crea las tablas, carga el catálogo y crea el primer usuario.
 
-Con el primer usuario creado, `/preparar` deja de funcionar y `CLAVE_INICIAL` se puede borrar. Al resto del equipo se lo agrega desde el panel, en Equipo. Ahí también se le cambia la contraseña a quien la olvide.
+Con el primer usuario creado, `/preparar` deja de funcionar y `CLAVE_INICIAL` se puede borrar. Queda como administrador. Al resto del equipo se lo agrega desde el panel, en Ajustes (la tuerca), Usuarios. Ahí también se le cambia la contraseña a quien la olvide.
 
 ### En la compu
 
@@ -109,11 +109,21 @@ La tabla `actividad` sigue aparte: tiene las notas y los cambios de etapa que hi
 
 ## Propiedades
 
-En la pantalla Propiedades el equipo suma datos propios a clientes, pedidos y productos. Las definiciones van en la tabla `propiedades` y los valores en la columna JSONB `propiedades` de cada tabla, con el nombre interno como clave.
+En Ajustes, Propiedades, un administrador suma datos propios a clientes, pedidos y productos. Las definiciones van en la tabla `propiedades` y los valores en la columna JSONB `propiedades` de cada tabla, con el nombre interno como clave.
 
 - El nombre interno y el tipo no cambian después de crearla. Archivar una propiedad o una opción la oculta y conserva lo cargado.
 - Lo obligatorio se exige solo al cargar a mano (`validarCarga`). Lo que entra por WhatsApp, la web o una planilla nunca se frena.
 - La IA no las lee ni las escribe.
+
+## Permisos
+
+| | Mirar | Cargar, editar, confirmar pagos y descargar | Eliminar | Ajustes |
+|---|---|---|---|---|
+| Administrador | Sí | Sí | Sí | Sí |
+| Data entry | Sí | Sí | No | No |
+| Lector | Sí | No | No | No |
+
+Qué puede cada uno está en `src/permisos.ts`. Cada acción del servidor empieza con `exigirPermiso`; que la pantalla esconda un botón no alcanza. Siempre queda al menos un administrador.
 
 ## Pruebas
 

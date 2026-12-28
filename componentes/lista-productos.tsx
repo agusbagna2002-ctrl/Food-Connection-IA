@@ -13,7 +13,7 @@ const productos = (n: number) => (n === 1 ? "1 producto" : `${n} productos`);
 const BORRAR = "borrar:"; // no puede ser un rubro: los rubros van con "a:" adelante
 
 export function ListaProductos({ lista, rubros, propiedades, hoy }: { lista: FilaProducto[]; propiedades: Propiedad[]; rubros: string[]; hoy: string }) {
-  const { abrir } = usePanel();
+  const { abrir, puede } = usePanel();
   const [texto, setTexto] = useState("");
   const [estado, setEstado] = useState("");
   const [propios, setPropios] = useState<Filtros>({});
@@ -34,11 +34,11 @@ export function ListaProductos({ lista, rubros, propiedades, hoy }: { lista: Fil
     <div className="pantalla">
       <div className="titulo">
         <div><h1>Productos</h1><p className="tenue">De acá saca la IA lo que ofrece y los precios.</p></div>
-        <div className="botones">
+        {puede("cargar") && <div className="botones">
           <a className="boton secundario" href="/api/exportar/productos">Descargar</a>
           <button className="secundario" aria-expanded={agregando} onClick={() => setAgregando(true)}>Nuevo rubro</button>
           <button onClick={() => abrir({ nuevo: "producto" })}>Nuevo producto</button>
-        </div>
+        </div>}
       </div>
       <div className="herramientas">
         <input type="search" aria-label="Buscar producto" placeholder="Buscar por nombre, rubro o lo que incluye" value={texto} onChange={(e) => setTexto(e.target.value)} />
@@ -62,7 +62,7 @@ export function ListaProductos({ lista, rubros, propiedades, hoy }: { lista: Fil
 }
 
 function Fila({ p, situacion }: { p: FilaProducto; situacion: string }) {
-  const { abrir } = usePanel();
+  const { abrir, puede } = usePanel();
   const borrar = useBorrarProducto();
   return (
     <li className="abre" onClick={() => abrir({ producto: p.id })}>
@@ -73,13 +73,13 @@ function Fila({ p, situacion }: { p: FilaProducto; situacion: string }) {
       <p className="estado">{situacion ? <em className="chip">{situacion}</em> : p.hasta && <small>Hasta el {dia(p.hasta)}</small>}</p>
       <p>{p.transferencia !== null && <>{pesos(p.transferencia)}<small>transferencia{p.lote && `, las ${p.lote}`}</small></>}</p>
       <p>{p.efectivo !== null && <>{pesos(p.efectivo)}<small>efectivo{p.lote && `, las ${p.lote}`}</small></>}</p>
-      <button className="cruz" aria-label={`Eliminar ${p.nombre}`} title="Eliminar producto" onClick={(e) => { e.stopPropagation(); borrar(p); }}>×</button>
+      {puede("borrar") ? <button className="cruz" aria-label={`Eliminar ${p.nombre}`} title="Eliminar producto" onClick={(e) => { e.stopPropagation(); borrar(p); }}>×</button> : <span />}
     </li>
   );
 }
 
 function Rubro({ nombre, suyos, otros }: { nombre: string; suyos: FilaProducto[]; otros: string[] }) {
-  const { abrir, avisar, hacer, preguntar } = usePanel();
+  const { abrir, avisar, hacer, preguntar, puede } = usePanel();
   const [editando, setEditando] = useState(false);
 
   const borrar = () => {
@@ -108,9 +108,9 @@ function Rubro({ nombre, suyos, otros }: { nombre: string; suyos: FilaProducto[]
   return (
     <header>
       <h2>{nombre} <span>{suyos.length}</span></h2>
-      <button className="enlace" aria-label={`Agregar producto a ${nombre}`} onClick={() => abrir({ nuevo: "producto", rubro: nombre })}>Agregar producto</button>
-      <button className="enlace" aria-label={`Renombrar ${nombre}`} onClick={() => setEditando(true)}>Renombrar</button>
-      <button className="enlace" aria-label={`Eliminar rubro ${nombre}`} onClick={borrar}>Eliminar</button>
+      {puede("cargar") && <button className="enlace" aria-label={`Agregar producto a ${nombre}`} onClick={() => abrir({ nuevo: "producto", rubro: nombre })}>Agregar producto</button>}
+      {puede("cargar") && <button className="enlace" aria-label={`Renombrar ${nombre}`} onClick={() => setEditando(true)}>Renombrar</button>}
+      {puede("borrar") && <button className="enlace" aria-label={`Eliminar rubro ${nombre}`} onClick={borrar}>Eliminar</button>}
     </header>
   );
 }

@@ -35,7 +35,7 @@ export function useBorrarCliente() {
 
 export function FichaCliente({ id }: { id: string }) {
   const { datos, falta } = useTraer<Datos>(`/api/panel/clientes/${id}`);
-  const { abrir, hacer } = usePanel();
+  const { abrir, hacer, puede } = usePanel();
   const borrar = useBorrarCliente();
   const [vista, setVista] = useState<"actividad" | "cambios" | "charla">("actividad");
   if (!datos) return <Espera falta={falta} />;
@@ -48,7 +48,7 @@ export function FichaCliente({ id }: { id: string }) {
         <p className="tenue">{ORIGENES[c.origen]}, desde el {dia(c.creado)}</p>
         <h2>{nombreDe(c)}</h2>
         <div className="botones">
-          <button onClick={() => abrir({ nuevo: "pedido", para: id })}>Nuevo pedido</button>
+          {puede("cargar") && <button onClick={() => abrir({ nuevo: "pedido", para: id })}>Nuevo pedido</button>}
           {c.telefono && <a className="boton secundario" href={enWhatsApp(c.telefono)} target="_blank" rel="noreferrer">WhatsApp</a>}
           {c.email && <a className="boton secundario" href={`mailto:${c.email}`}>Mail</a>}
         </div>
@@ -97,21 +97,21 @@ export function FichaCliente({ id }: { id: string }) {
         </div>
         {vista === "actividad" ? (
           <>
-            <Nota contacto={id} />
+            {puede("cargar") && <Nota contacto={id} />}
             <ol className="historia">{hechos.map((h) => <Suceso key={h.clave} h={h} pedido={pedidos.find((p) => p.id === h.consulta_id)} />)}</ol>
           </>
         ) : vista === "cambios" ? <Historial objeto="cliente" id={id} /> : (
           <>
             <div className="pausa">
               <span className="tenue">{c.pausado ? "La IA está en pausa con este cliente." : "La IA le contesta a este cliente."}</span>
-              <button className="secundario" onClick={() => void hacer(() => pausar(id, !c.pausado))}>{c.pausado ? "Reactivar" : "Pausar"}</button>
+              {puede("cargar") && <button className="secundario" onClick={() => void hacer(() => pausar(id, !c.pausado))}>{c.pausado ? "Reactivar" : "Pausar"}</button>}
             </div>
             <div className="charla">{charla.map((m, i) => <p key={i} className={m.rol}>{m.texto}<small>{diaYHora(m.creado)}</small></p>)}</div>
             {!charla.length && <p className="tenue">Sin mensajes en los últimos 14 días.</p>}
           </>
         )}
       </section>
-      <button className="enlace borrar" onClick={() => borrar({ id, nombre: nombreDe(c), pedidos: pedidos.length }, true)}>Eliminar cliente</button>
+      {puede("borrar") && <button className="enlace borrar" onClick={() => borrar({ id, nombre: nombreDe(c), pedidos: pedidos.length }, true)}>Eliminar cliente</button>}
     </>
   );
 }

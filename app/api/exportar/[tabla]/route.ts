@@ -2,7 +2,7 @@ import type { Objeto } from "@/src/cambios";
 import { aCsv } from "@/src/contactos";
 import { paraDescargar, propiedadesDe } from "@/src/propiedades-base";
 import { base } from "@/src/servicios";
-import { exigirUsuario } from "@/src/sesion";
+import { exigirPermiso } from "@/src/sesion";
 
 // Para respaldos y para fusionar con la app actual más adelante. Al final van las propiedades que creó el equipo.
 const TABLAS: Record<string, [Objeto, string]> = {
@@ -14,7 +14,8 @@ const TABLAS: Record<string, [Objeto, string]> = {
 };
 
 export async function GET(_: Request, { params }: { params: Promise<{ tabla: string }> }) {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return new Response(usuario.error, { status: 403 });
   const { tabla } = await params;
   const elegida = Object.hasOwn(TABLAS, tabla) ? TABLAS[tabla] : undefined;
   if (!elegida) return new Response("No existe", { status: 404 });

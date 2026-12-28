@@ -17,9 +17,10 @@ export function Dato(p: Props) {
   return p.multiple ? <DatoMultiple {...p} /> : <DatoSimple {...p} />;
 }
 
-function DatoSimple({ etiqueta, valor, guardar, tipo = "texto", opciones, vacio = "Agregar", obligatorio, sugerencias }: Props) {
-  const { hacer } = usePanel();
+function DatoSimple({ etiqueta, valor, guardar, tipo = "texto", opciones, vacio: siVacio = "Agregar", obligatorio, sugerencias }: Props) {
+  const { hacer, puede } = usePanel();
   const escrito = typeof valor === "number" ? valor.toLocaleString("es-AR") : valor ?? "";
+  const vacio = puede("cargar") ? siVacio : "Sin cargar";
   const guardado = useRef(escrito);
   const campo = useRef<HTMLInputElement & HTMLTextAreaElement & HTMLSelectElement>(null);
   const lista = useId();
@@ -41,7 +42,7 @@ function DatoSimple({ etiqueta, valor, guardar, tipo = "texto", opciones, vacio 
   }
 
   const comunes = {
-    ref: campo, defaultValue: escrito, "aria-invalid": estado === "error" || undefined,
+    ref: campo, defaultValue: escrito, disabled: !puede("cargar"), "aria-invalid": estado === "error" || undefined,
     onBlur: (_: FocusEvent) => void salir(),
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -74,7 +75,7 @@ function DatoSimple({ etiqueta, valor, guardar, tipo = "texto", opciones, vacio 
 
 /** Cada opción se guarda al tocarla. Si el servidor no la acepta, vuelve a como estaba. */
 function DatoMultiple({ etiqueta, valor, guardar, opciones = {}, obligatorio }: Props) {
-  const { hacer } = usePanel();
+  const { hacer, puede } = usePanel();
   const escrito = String(valor ?? "");
   const [elegidas, setElegidas] = useState(() => escrito.split(",").filter(Boolean));
   const [estado, setEstado] = useState<"guardando" | "listo" | "error">();
@@ -97,7 +98,7 @@ function DatoMultiple({ etiqueta, valor, guardar, opciones = {}, obligatorio }: 
     <div className="dato multiple" role="group" aria-label={etiqueta}>
       <span>{etiqueta}{obligatorio && " *"}{estado === "guardando" && <i>Guardando...</i>}{estado === "listo" && <i>Guardado</i>}</span>
       <div className="fichas">
-        {Object.entries(opciones).map(([v, n]) => <button key={v} type="button" aria-pressed={elegidas.includes(v)} onClick={() => void tocar(v)}>{n}</button>)}
+        {Object.entries(opciones).map(([v, n]) => <button key={v} type="button" disabled={!puede("cargar")} aria-pressed={elegidas.includes(v)} onClick={() => void tocar(v)}>{n}</button>)}
       </div>
     </div>
   );

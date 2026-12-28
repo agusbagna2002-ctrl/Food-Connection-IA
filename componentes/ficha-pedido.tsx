@@ -33,7 +33,7 @@ export function useBorrarPedido() {
 
 export function FichaPedido({ id }: { id: string }) {
   const { datos: c, falta } = useTraer<Consulta>(`/api/panel/pedidos/${id}`);
-  const { abrir, hacer, mover } = usePanel();
+  const { abrir, hacer, mover, puede } = usePanel();
   const borrar = useBorrarPedido();
   const [cambiando, setCambiando] = useState(false);
   if (!c) return <Espera falta={falta} />;
@@ -48,10 +48,10 @@ export function FichaPedido({ id }: { id: string }) {
 
       <div className="etapas" role="group" aria-label="Etapa">
         {(Object.entries(ESTADOS) as [Estado, string][]).map(([e, nombre]) => (
-          <button key={e} className={e} aria-pressed={e === c.estado} onClick={() => void mover(id, c.estado, e)}>{nombre}</button>
+          <button key={e} className={e} aria-pressed={e === c.estado} disabled={!puede("cargar")} onClick={() => void mover(id, c.estado, e)}>{nombre}</button>
         ))}
       </div>
-      {abierta && <button className="ancho" onClick={() => void mover(id, c.estado, "confirmada")}>El pago entró, confirmar pedido</button>}
+      {abierta && puede("cargar") && <button className="ancho" onClick={() => void mover(id, c.estado, "confirmada")}>El pago entró, confirmar pedido</button>}
       {c.confirmado_en && <p className="tenue">Confirmado por {c.confirmado_por}, {diaYHora(c.confirmado_en)}</p>}
 
       <section>
@@ -62,7 +62,7 @@ export function FichaPedido({ id }: { id: string }) {
             <small>{[c.empresa, c.email].filter(Boolean).join(" · ")}</small>
           </div>
           {c.telefono && <a href={enWhatsApp(c.telefono)} target="_blank" rel="noreferrer">WhatsApp {telefonoLegible(c.telefono)}</a>}
-          <button className="enlace" aria-expanded={cambiando} onClick={() => setCambiando(!cambiando)}>{cambiando ? "Dejar este" : "Cambiar"}</button>
+          {puede("cargar") && <button className="enlace" aria-expanded={cambiando} onClick={() => setCambiando(!cambiando)}>{cambiando ? "Dejar este" : "Cambiar"}</button>}
         </div>
         {cambiando && (
           <BuscarCliente
@@ -74,7 +74,8 @@ export function FichaPedido({ id }: { id: string }) {
 
       <section>
         <h3>Productos</h3>
-        <ProductosGuardados c={c} />
+        <fieldset className="suelto" disabled={!puede("cargar")}><ProductosGuardados c={c} /></fieldset>
+        {!puede("cargar") && !c.detalle?.length && <p className="tenue">Sin productos cargados.</p>}
       </section>
 
       <section>
@@ -98,7 +99,7 @@ export function FichaPedido({ id }: { id: string }) {
         <h3>Historial de cambios</h3>
         <Historial objeto="pedido" id={id} />
       </section>
-      <button className="enlace borrar" onClick={() => borrar(c, true)}>Eliminar pedido</button>
+      {puede("borrar") && <button className="enlace borrar" onClick={() => borrar(c, true)}>Eliminar pedido</button>}
     </>
   );
 }

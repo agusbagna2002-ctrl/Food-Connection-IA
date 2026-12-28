@@ -13,12 +13,13 @@ import { ESTADOS, type Estado } from "@/src/estados";
 import { archivarPropiedad, cambiarValor, crearPropiedad, editarPropiedad, NoValido, ordenarPropiedades, validarCarga } from "@/src/propiedades-base";
 import { recibirPedidoWeb, type ResultadoWeb } from "@/src/pedido-web";
 import { avisos, base } from "@/src/servicios";
-import { COOKIE, exigirUsuario, opcionesCookie } from "@/src/sesion";
+import { ROLES, type Rol } from "@/src/permisos";
+import { COOKIE, exigirPermiso, opcionesCookie } from "@/src/sesion";
 import { normalizarCuit, normalizarDni } from "@/src/documentos";
 import { normalizarTelefono } from "@/src/telefono";
 import { plano } from "@/src/texto";
 import { preparar as prepararApp } from "@/src/preparacion";
-import { agregarAlEquipo, cerrarSesion, ingresar } from "@/src/usuarios";
+import { agregarAlEquipo, cambiarRol, cerrarSesion, ingresar, quitarDelEquipo } from "@/src/usuarios";
 
 export type Aviso = { error?: string; ok?: string } | undefined;
 
@@ -58,6 +59,7 @@ async function iniciarSesion(token: string): Promise<never> {
   redirect("/");
 }
 
+const rol = z.enum(Object.keys(ROLES) as [Rol, ...Rol[]], { error: "Elegí un permiso." });
 const Persona = z.object({
   nombre: z.string().trim().min(1, "Falta el nombre.").max(120), email: z.string().trim().max(200).pipe(z.email("Ese mail no parece válido.")),
 });
@@ -75,12 +77,31 @@ export async function preparar(_: Aviso, f: FormData): Promise<Aviso> {
 
 /** Devuelve la contraseña para mostrarla esa única vez. */
 export async function agregarPersona(datos: unknown): Promise<Respuesta<{ clave: string }>> {
-  await exigirUsuario();
-  const r = Persona.safeParse(datos);
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
+  const r = Persona.extend({ rol }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
-  const clave = await agregarAlEquipo(base(), r.data.email, r.data.nombre);
+  const clave = await agregarAlEquipo(base(), r.data.email, r.data.nombre, r.data.rol);
   refrescar();
   return { clave };
+}
+
+const ULTIMO = "Tiene que quedar al menos un administrador. Antes dale ese permiso a otra persona.";
+
+export async function cambiarPermiso(persona: string, nuevo: string): Promise<Respuesta> {
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
+  if (!(await cambiarRol(base(), id.parse(persona), rol.parse(nuevo)))) return { error: ULTIMO };
+  refrescar();
+  return {};
+}
+
+export async function quitarPersona(persona: string): Promise<Respuesta> {
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
+  if (!(await quitarDelEquipo(base(), id.parse(persona)))) return { error: ULTIMO };
+  refrescar();
+  return {};
 }
 
 export async function salir() {
@@ -117,7 +138,8 @@ const Contacto = z.object({
 });
 
 export async function crearContacto(datos: unknown): Promise<Respuesta<{ id: string; nuevo: boolean }>> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   // Lo obligatorio es para quien carga a mano. Lo que entra solo se guarda con lo que traiga.
   const r = Contacto.partial().required({ nombre: true, telefono: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
@@ -130,7 +152,8 @@ export async function crearContacto(datos: unknown): Promise<Respuesta<{ id: str
 }
 
 export async function cambiarContacto(contacto: string, campo: string, valor: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = campoDe(Contacto, campo, valor);
   if ("error" in r) return { error: r.error! };
   try {
@@ -151,14 +174,16 @@ function campoDe(esquema: z.ZodObject, campo: string, valor: string): { error: s
 }
 
 export async function borrarContacto(contacto: string): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("borrar");
+  if (usuario.error !== undefined) return usuario;
   await base().query("delete from contactos where id = $1", [id.parse(contacto)]);
   refrescar();
   return {};
 }
 
 export async function pausar(contacto: string, pausada: boolean): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   await base().query(
     "update contactos set pausado_hasta = case when $2 then 'infinity'::timestamptz end, derivado_a = null where id = $1",
     [id.parse(contacto), pausada]);
@@ -166,15 +191,17 @@ export async function pausar(contacto: string, pausada: boolean): Promise<Respue
 }
 
 export async function agregarNota(contacto: string, nota: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = z.string().trim().min(1, "La nota está vacía.").max(4000).safeParse(nota);
   if (!r.success) return { error: primerError(r.error) };
   await anotar(base(), { contacto: id.parse(contacto), tipo: "nota", autor: usuario.nombre, texto: r.data });
   return {};
 }
 
-export async function importar(_: { error?: string; resultado?: Importacion } | undefined, f: FormData) {
-  const usuario = await exigirUsuario();
+export async function importar(_: { error?: string; resultado?: Importacion } | undefined, f: FormData): Promise<{ error?: string; resultado?: Importacion }> {
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const archivo = f.get("archivo");
   if (!(archivo instanceof File) || !archivo.size) return { error: "Elegí un archivo." };
   if (!/\.(csv|txt)$/i.test(archivo.name)) return { error: "Tiene que ser un CSV. En Excel o Google Sheets: Archivo, Descargar, CSV." };
@@ -190,7 +217,8 @@ export async function importar(_: { error?: string; resultado?: Importacion } | 
 // ---- Consultas y pedidos ----
 
 export async function moverConsulta(consulta: string, estado: string): Promise<Respuesta<{ movimiento?: string }>> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const nuevo = z.enum(Object.keys(ESTADOS) as [Estado, ...Estado[]]).parse(estado);
   const movimiento = await cambiarEstado(base(), id.parse(consulta), nuevo, usuario.nombre);
   refrescar();
@@ -198,7 +226,8 @@ export async function moverConsulta(consulta: string, estado: string): Promise<R
 }
 
 export async function deshacer(movimiento: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const listo = await deshacerMovimiento(base(), id.parse(movimiento), usuario.nombre);
   refrescar();
   return listo ? {} : { error: "No se pudo deshacer: el pedido cambió después." };
@@ -229,7 +258,8 @@ const Consulta = z.object({
 });
 
 export async function crearPedido(datos: unknown): Promise<Respuesta<{ id: string }>> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = Consulta.partial().required({ categoria: true, resumen: true }).extend({ contacto: id, productos: Productos }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const { productos, total, ...d } = r.data;
@@ -246,7 +276,8 @@ export async function crearPedido(datos: unknown): Promise<Respuesta<{ id: strin
 }
 
 export async function cambiarConsulta(consulta: string, campo: string, valor: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = campoDe(Consulta, campo, valor);
   if ("error" in r) return { error: r.error! };
   await cambiar(base(), "consultas", "id = $1", `${campo} = $2, actualizado = now()`, [id.parse(consulta), r.valor], desdeElPanel(usuario));
@@ -255,7 +286,8 @@ export async function cambiarConsulta(consulta: string, campo: string, valor: st
 }
 
 export async function guardarProductosDelPedido(consulta: string, datos: unknown): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = Productos.safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const pedido = armarPedido(r.data);
@@ -267,14 +299,16 @@ export async function guardarProductosDelPedido(consulta: string, datos: unknown
 }
 
 export async function asociarCliente(consulta: string, contacto: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   await cambiarCliente(base(), id.parse(consulta), id.parse(contacto), usuario.nombre);
   refrescar();
   return {};
 }
 
 export async function borrarPedido(consulta: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("borrar");
+  if (usuario.error !== undefined) return usuario;
   await borrarConsulta(base(), id.parse(consulta), usuario.nombre);
   refrescar();
   return {};
@@ -293,7 +327,8 @@ const sinRubro = (e: unknown) => (e as { code?: string }).code === "23503";
 const YA_NO = "Ese rubro ya no existe. Recargá la página.";
 
 export async function crearProducto(datos: unknown): Promise<Respuesta<{ id: string }>> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = Producto.omit({ activo: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const propias = await propiasDe("producto", datos);
@@ -315,7 +350,8 @@ export async function crearProducto(datos: unknown): Promise<Respuesta<{ id: str
 
 const idProducto = z.string().min(1).max(100);
 export async function cambiarProducto(producto: string, campo: string, valor: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = campoDe(Producto, campo, valor);
   if ("error" in r) return { error: r.error! };
   try {
@@ -330,7 +366,8 @@ export async function cambiarProducto(producto: string, campo: string, valor: st
 
 /** Los pedidos guardan una copia de sus productos, así que no cambian. */
 export async function borrarProducto(producto: string): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("borrar");
+  if (usuario.error !== undefined) return usuario;
   await base().query("delete from productos where id = $1", [idProducto.parse(producto)]);
   refrescar();
   return {};
@@ -340,7 +377,8 @@ const NombreRubro = z.string().trim().min(1, "Escribí el nombre del rubro.").ma
 const REPETIDO = "Ya hay un rubro con ese nombre.";
 
 export async function agregarRubro(nombre: string): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = NombreRubro.safeParse(nombre);
   if (!r.success) return { error: primerError(r.error) };
   if (!(await crearRubro(base(), r.data))) return { error: REPETIDO };
@@ -349,7 +387,8 @@ export async function agregarRubro(nombre: string): Promise<Respuesta> {
 }
 
 export async function cambiarRubro(nombre: string, nuevo: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const r = NombreRubro.safeParse(nuevo);
   if (!r.success) return { error: primerError(r.error) };
   if (!(await renombrarRubro(base(), nombre, r.data, usuario.nombre))) return { error: REPETIDO };
@@ -359,7 +398,8 @@ export async function cambiarRubro(nombre: string, nuevo: string): Promise<Respu
 
 const Destino = z.union([z.object({ pasarA: z.string().min(1).max(60) }), z.literal("eliminar"), z.null()]);
 export async function eliminarRubro(nombre: string, productos: SusProductos): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("borrar");
+  if (usuario.error !== undefined) return usuario;
   const que = Destino.parse(productos);
   try {
     await borrarRubro(base(), nombre, que, usuario.nombre);
@@ -377,7 +417,8 @@ const objetoValido = z.enum(Object.keys(OBJETOS) as [Objeto, ...Objeto[]]);
 
 /** Cambia una propiedad creada por el equipo en un cliente, un pedido o un producto. */
 export async function cambiarPropia(objeto: Objeto, de: string, nombre: string, valor: string): Promise<Respuesta> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirPermiso("cargar");
+  if (usuario.error !== undefined) return usuario;
   const cual = objetoValido.parse(objeto);
   const suId = cual === "producto" ? idProducto.parse(de) : id.parse(de);
   const r = await revisando(() => cambiarValor(base(), cual, suId, nombre, valor, desdeElPanel(usuario)));
@@ -386,7 +427,8 @@ export async function cambiarPropia(objeto: Objeto, de: string, nombre: string, 
 }
 
 export async function agregarPropiedad(datos: unknown): Promise<Respuesta<{ id: string }>> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
   const r = await revisando(() => crearPropiedad(base(), datos));
   if (r.error !== undefined) return r;
   refrescar();
@@ -394,7 +436,8 @@ export async function agregarPropiedad(datos: unknown): Promise<Respuesta<{ id: 
 }
 
 export async function cambiarPropiedad(propiedad: string, datos: unknown): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
   const r = await revisando(() => editarPropiedad(base(), id.parse(propiedad), datos));
   if (r.error !== undefined) return r;
   refrescar();
@@ -402,14 +445,16 @@ export async function cambiarPropiedad(propiedad: string, datos: unknown): Promi
 }
 
 export async function archivar(propiedad: string, archivada: boolean): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
   await archivarPropiedad(base(), id.parse(propiedad), z.boolean().parse(archivada));
   refrescar();
   return {};
 }
 
 export async function ordenar(objeto: Objeto, ids: string[]): Promise<Respuesta> {
-  await exigirUsuario();
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
   await ordenarPropiedades(base(), objetoValido.parse(objeto), z.array(id).max(1000).parse(ids));
   refrescar();
   return {};
