@@ -14,8 +14,10 @@ import { categoriaDeAsunto, tiposDePedido } from "../src/derivacion";
 import { normalizarCuit, normalizarDni } from "../src/documentos";
 import { recibirFormulario } from "../src/formulario";
 import {
-  anotar, borrarConsulta, borrarRubro, crearRubro, renombrarRubro, rubros, todosLosProductos, buscarContactos, cambiarCliente, cambiarEstado, consultasDe, deshacerMovimiento, historia, masVendidos, tablero, ventasPor, ventasPorMes,
+  anotar, borrarConsulta, borrarRubro, crearRubro, renombrarRubro, rubros, todosLosProductos, buscarContactos, cambiarCliente, cambiarEstado, consultasDe, deshacerMovimiento, historia, tablero,
 } from "../src/panel";
+import { diferencia, estadias, horaDe, leerPeriodo, periodoAnterior, type Cifra } from "../src/metricas";
+import { leerOperacion, leerVentas } from "../src/metricas-base";
 import { cumple, DEL_SISTEMA, type Propiedad, type TipoPropiedad, type Valor } from "../src/propiedades";
 import {
   archivarPropiedad, cambiarValor, crearPropiedad, editarPropiedad, NoValido, ordenarPropiedades, paraDescargar, propiedadesDe, validar, validarCarga,
@@ -59,6 +61,7 @@ beforeEach(async () => {
   enviados = []; pedidosAClaude = []; guion = [];
 });
 
+const ventasDe = (filtros = "", hoy?: string) => leerVentas(db, new URLSearchParams(filtros), hoy);
 const texto = (text: string) => [{ type: "text", text }];
 const usar = (name: string, input: object) => [{ type: "tool_use", id: `toolu_${++n}`, name, input }];
 
@@ -222,14 +225,14 @@ test("pedido completo: cotiza, avisa que pagó y recién una persona confirma", 
   expect(resto).toHaveLength(0);
   expect(c).toMatchObject({ contacto: "Ana Pérez", estado: "esperando_pago", total: 207000, fecha_evento: "2027-01-20", personas: 20, entrega: "retiro", horario: "10:00 hs", confirmado_por: null });
   expect(c!.detalle).toMatchObject([{ id: "promo-2", cantidad: 1 }]);
-  expect(await ventasPorMes(db)).toEqual([]);
+  expect((await ventasDe()).actual.pedidos.valor).toBe(0);
   await cambiarEstado(db, c!.id, "confirmada", "Luca");
   [c] = await tablero(db);
   expect(c).toMatchObject({ confirmado_por: "Luca" });
-  expect((await ventasPorMes(db))[0]).toMatchObject({ pedidos: 1, vendido: 207000 });
-  expect((await masVendidos(db))[0]).toMatchObject({ nombre: "Fiesta con Pernil", cantidad: 1 });
+  expect((await ventasDe()).actual).toMatchObject({ pedidos: { valor: 1 }, vendido: { valor: 207000 } });
+  expect((await ventasDe()).productos.cifras[0]).toMatchObject({ nombre: "Fiesta con Pernil", unidades: 1 });
   await cambiarEstado(db, c!.id, "perdida", "Luca");
-  expect(await ventasPorMes(db)).toEqual([]);
+  expect((await ventasDe()).actual.vendido).toMatchObject({ valor: 0, lista: [] });
 });
 
 test("teléfonos argentinos escritos de todas las formas", () => {
@@ -386,7 +389,7 @@ test("mover, deshacer, cambiar de cliente y eliminar un pedido", async () => {
   expect(await deshacerMovimiento(db, m!, "Luca")).toBe(true);
   expect((await tablero(db))[0]).toMatchObject({ estado: "confirmada", confirmado_por: "Luca", confirmado_en: new Date("2026-12-01T12:00:00Z") });
   expect(await deshacerMovimiento(db, m!, "Luca")).toBe(false);
-  expect(await ventasPor(db, "tipo")).toEqual([{ clave: "empresa", pedidos: 1, vendido: 1500 }]);
+  expect((await ventasDe("periodo=otro&desde=2026-12-01&hasta=2026-12-01")).cifras.get("tipo:empresa")).toMatchObject({ valor: 1500 });
 
   await anotar(db, { contacto: beto, tipo: "nota", autor: "Agus", texto: "Llamar" });
   await cambiarCliente(db, id, beto, "Agus");
@@ -397,7 +400,7 @@ test("mover, deshacer, cambiar de cliente y eliminar un pedido", async () => {
 
   await borrarConsulta(db, id, "Agus");
   expect(await tablero(db)).toEqual([]);
-  expect(await ventasPorMes(db)).toEqual([]);
+  expect((await ventasDe("periodo=otro&desde=2026-12-01&hasta=2026-12-01")).actual.pedidos.valor).toBe(0);
   expect((await historia(db, beto)).find((h) => h.texto.startsWith("Eliminó"))?.texto).toBe('Eliminó el pedido "Pernil" de $1.500');
 });
 
@@ -762,4 +765,140 @@ test("controles de texto", () => {
   expect(mencionaAlergia("Soy CELÍACA")).toBe(true);
   expect(pareceConfirmarPago("El pago lo confirma siempre una persona.")).toBe(false);
   expect(pareceConfirmarPago("Pago recibido!")).toBe(true);
+});
+
+// ---------- Tableros
+
+const lineas = (...l: [string, number, number][]) => JSON.stringify(l.map(([nombre, cantidad, precio]) => ({ id: nombre, nombre, cantidad, precio, subtotal: cantidad * precio })));
+/** Carga un pedido ya en la etapa y con las fechas que hagan falta. */
+async function pedido(d: Record<string, unknown>) {
+  const contacto = d.contacto_id ?? (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
+  const todo = { categoria: "pedido", responsable: "luca", resumen: "Algo", origen: "manual", estado: "nueva", ...d, contacto_id: contacto };
+  const campos = Object.keys(todo);
+  return (await db.query<{ id: string }>(`insert into consultas (${campos}) values (${campos.map((_, i) => `$${i + 1}`)}) returning id::text`, Object.values(todo))).rows[0]!.id;
+}
+const ids = (c?: Cifra) => c!.lista.map((x) => x.pedido.id).sort((a, b) => Number(a) - Number(b));
+
+test("ventas: vendido, envío aparte, ticket, comparación, sin total y diferencias", async () => {
+  const v = (total: number | null, confirmado_en: string, extra = {}) => pedido({ estado: "confirmada", total, confirmado_en, creado: "2026-06-01T12:00:00Z", ...extra });
+  const a = await v(1000, "2026-12-10T15:00:00Z", { costo_envio: 300, detalle: lineas(["Pack", 2, 400]) }); // los productos suman 800
+  const b = await v(3000, "2026-12-11T02:30:00Z", { estado: "entregada", detalle: lineas(["Pack", 3, 1000]) }); // en Buenos Aires todavía es 10
+  const c = await v(null, "2026-12-12T15:00:00Z");
+  const antes = await v(2000, "2026-12-08T15:00:00Z");
+  await v(9000, "2026-12-13T03:00:00Z"); // ya es 13
+  await v(9000, "2026-12-11T15:00:00Z", { estado: "perdida" });
+  const r = await ventasDe("periodo=otro&desde=2026-12-10&hasta=2026-12-12");
+  expect(r.actual).toMatchObject({ vendido: { valor: 4000 }, pedidos: { valor: 3 }, ticket: { valor: 2000 }, envio: { valor: 300 } });
+  expect(r.anterior).toEqual({ desde: "2026-12-07", hasta: "2026-12-09" });
+  expect(r.antes.vendido.valor).toBe(2000);
+  expect(ids(r.antes.vendido)).toEqual([antes]);
+  expect(ids(r.actual.vendido)).toEqual([a, b, c]);
+  expect(ids(r.sinTotal)).toEqual([c]);
+  expect(r.diferencias).toMatchObject({ valor: 200 });
+  expect(ids(r.diferencias)).toEqual([a]);
+  expect(r.evolucion.map((x) => x.valor)).toEqual([4000, 0, 0]);
+  expect(r.productos.cifras).toMatchObject([{ nombre: "Pack", unidades: 5, valor: 3800 }]);
+  expect((await db.query<{ total: number }>("select total from consultas where id = $1", [a])).rows[0]!.total).toBe(1000); // no se corrige solo
+});
+
+test("ventas: los desgloses y la evolución siempre suman lo vendido, y los filtros valen para todo", async () => {
+  const beto = (await guardarContacto(db, { nombre: "Beto", telefono: "549112", tipo: "empresa" }, "manual")).id;
+  for (let i = 0; i < 24; i++) {
+    await pedido({ estado: i % 3 ? "confirmada" : "entregada", total: 100 + i, confirmado_en: `2026-${String(1 + (i % 12)).padStart(2, "0")}-15T12:00:00Z`,
+      categoria: i % 2 ? "viandas" : "pedido", origen: i % 5 ? "whatsapp" : "formulario", responsable: i % 4 ? "luca" : "nico", ...(i % 2 && { contacto_id: beto }) });
+  }
+  for (const dias of ["2026-12-01&hasta=2026-12-31", "2026-08-01&hasta=2026-12-31", "2026-01-01&hasta=2026-12-31"]) {
+    const r = await ventasDe(`periodo=otro&desde=${dias}`);
+    const suma = (l: Cifra[]) => l.reduce((s, c) => s + c.valor!, 0);
+    expect(suma(r.evolucion)).toBe(r.actual.vendido.valor);
+    for (const g of r.grupos) expect(suma(g.cifras)).toBe(r.actual.vendido.valor);
+    for (const c of r.cifras.values()) if (!c.promedio) expect(c.lista.reduce((s, x) => s + x.aporte, 0)).toBe(c.valor);
+  }
+  const f = await ventasDe("periodo=anio&categoria=viandas&tipo=empresa&origen=whatsapp", "2026-12-31");
+  expect(f.actual.pedidos.valor).toBeGreaterThan(0);
+  expect(f.actual.pedidos.lista.every(({ pedido: p }) => p.categoria === "viandas" && p.tipo === "empresa" && p.origen === "whatsapp")).toBe(true);
+  expect((await ventasDe("periodo=anio&tipo=sin_definir", "2026-12-31")).actual.pedidos.valor).toBe(12);
+});
+
+test("ventas: embudo, conversión y tiempo por etapa, sin contar lo que se deshizo", async () => {
+  const id = await pedido({ total: 500, estado: "presupuestada" });
+  await cambiarEstado(db, id, "esperando_pago", "Luca");
+  await deshacerMovimiento(db, (await cambiarEstado(db, id, "perdida", "Luca"))!, "Luca"); // no pasó
+  await cambiarEstado(db, id, "confirmada", "Luca");
+  const perdido = await pedido({ estado: "presupuestada" });
+  await cambiarEstado(db, perdido, "esperando_pago", "Luca");
+  await cambiarEstado(db, perdido, "perdida", "Luca");
+  // La IA lo pasa sola: queda en el historial y no en actividad.
+  const beto = (await guardarContacto(db, { nombre: "Beto", telefono: "549112" }, "manual")).id;
+  const solo = await pedido({ contacto_id: beto, origen: "whatsapp" });
+  expect(await crearConsulta(db, { contacto: beto, categoria: "comprobante_o_pago", responsable: "luca", resumen: "Pagó", origen: "whatsapp" })).toBe(solo);
+  await pedido({ categoria: "reclamo" });
+  await pedido({ categoria: "alergia_o_celiaquia" });
+  await pedido({ categoria: "comprobante_o_pago" });
+
+  const r = await ventasDe();
+  expect(ids(r.conversion.entraron)).toEqual([id, perdido, solo]);
+  expect(ids(r.conversion.confirmados)).toEqual([id]);
+  expect(r.embudo.map((e) => e.llegaron.valor)).toEqual([3, 3, 3, 1, 0]);
+  expect(ids(r.cifras.get("tiempo:esperando_pago"))).toEqual([id, perdido]);
+  expect(ids(r.cifras.get("tiempo:nueva"))).toEqual([solo]);
+  expect(r.cifras.get("tiempo:confirmada")!.valor).toBeNull();
+});
+
+test("tiempo por etapa: suma las vueltas y no inventa los tramos que faltan", () => {
+  const el = (d: number) => new Date(Date.UTC(2026, 0, d));
+  expect(estadias(el(1), [
+    { de: "nueva", a: "presupuestada", cuando: el(3) }, { de: "presupuestada", a: "nueva", cuando: el(4) }, { de: "nueva", a: "perdida", cuando: el(5) },
+  ])).toEqual({ nueva: 3, presupuestada: 1 });
+  expect(estadias(el(1), [{ de: "nueva", a: "presupuestada", cuando: el(2) }, { de: "esperando_pago", a: "confirmada", cuando: el(9) }])).toEqual({ nueva: 1 });
+  expect(estadias(el(1), [])).toEqual({});
+});
+
+test("operación: entregas, cantidades a preparar y alertas", async () => {
+  const hoy = "2026-12-28";
+  const p = (fecha_evento: string | null, estado: string, extra = {}) => pedido({ fecha_evento, estado, entrega: "retiro", horario: "10:00 hs", detalle: lineas(["Pack", 2, 100]), ...extra });
+  const tarde = await p(hoy, "confirmada", { horario: "16 a 19 hs", detalle: lineas(["Pack", 3, 100], ["Torta", 1, 50]) });
+  const temprano = await p(hoy, "confirmada", { horario: "9 hs", entrega: "envio", direccion: "Calle 1" });
+  const entregado = await p(hoy, "entregada", { horario: "a confirmar" });
+  const manana = await p("2026-12-29", "confirmada", { detalle: null });
+  const septimo = await p("2027-01-03", "confirmada", { entrega: "envio" }); // sin dirección
+  await p("2027-01-04", "confirmada");
+  const vencido = await p("2026-12-27", "confirmada");
+  const vencidoAbierto = await p("2026-12-20", "presupuestada");
+  await p("2026-12-20", "entregada");
+  await p("2026-12-20", "perdida");
+  const pronto = await p("2026-12-31", "esperando_pago");
+  await p("2027-01-01", "nueva");
+  const sinFecha = await p(null, "confirmada", { horario: null });
+
+  const o = await leerOperacion(db, new URLSearchParams("dias=hoy"), hoy);
+  expect(o.entregas.map((e) => e.total.valor)).toEqual([3, 1, 5]);
+  expect(o.cifras.get("entregas:hoy:retiro")!.lista.map((x) => x.pedido.id)).toEqual([tarde, entregado]); // por hora, y al final lo que no se entiende
+  expect(ids(o.cifras.get("entregas:hoy:envio"))).toEqual([temprano]);
+  expect(o.preparar.map((c) => [c.nombre, c.valor])).toEqual([["Pack", 5], ["Torta", 1]]); // sin lo ya entregado
+  expect(o.alertas.map(ids)).toEqual([[vencido, vencidoAbierto], [pronto], [septimo, sinFecha]]);
+  expect(o.alertas[2]!.lista.map((x) => x.nota).sort()).toEqual(["Falta: dirección", "Falta: fecha, horario"]);
+
+  const semana = await leerOperacion(db, new URLSearchParams(), hoy);
+  expect(ids(semana.cifras.get("entregas:semana"))).toEqual([tarde, temprano, entregado, manana, septimo]);
+  expect(ids(semana.sinProductos)).toEqual([manana]);
+  expect(semana.agenda.map((d) => d.dia)).toEqual([hoy, "2026-12-29", "2027-01-03"]);
+});
+
+test("horarios escritos de todas las formas", () => {
+  for (const [t, h] of [["10:00 hs", 600], ["16 a 19 hs", 960], ["9.30", 570], ["a las 5 de la tarde", 1020], ["8 pm", 1200], ["12 hs", 720]] as const) expect(horaDe(t)).toBe(h);
+  for (const t of [null, "", "a confirmar", "a la mañana", "50 personas", "24/12"]) expect(horaDe(t)).toBeUndefined();
+});
+
+test("períodos: se leen de la dirección y se comparan con los mismos días anteriores", () => {
+  const p = (q: string) => leerPeriodo(new URLSearchParams(q), "2026-12-28");
+  expect(p("")).toEqual({ clave: "mes", desde: "2026-12-01", hasta: "2026-12-28" });
+  expect(p("periodo=semana")).toMatchObject({ desde: "2026-12-22", hasta: "2026-12-28" });
+  expect(p("periodo=pasado")).toMatchObject({ desde: "2026-11-01", hasta: "2026-11-30" });
+  expect(p("periodo=doce")).toMatchObject({ desde: "2025-12-29" });
+  expect(p("periodo=otro&desde=2026-12-20&hasta=2026-12-10")).toMatchObject({ desde: "2026-12-10", hasta: "2026-12-20" });
+  expect(p("periodo=otro&desde=2026-02-31&hasta=x")).toMatchObject({ desde: "2026-12-01", hasta: "2026-12-28" });
+  expect(p("periodo=toString")).toMatchObject({ clave: "mes" });
+  expect(periodoAnterior(p(""))).toEqual({ desde: "2026-11-03", hasta: "2026-11-30" });
+  expect(diferencia({ total: null, detalle: [] } as never)).toBe(0);
 });
