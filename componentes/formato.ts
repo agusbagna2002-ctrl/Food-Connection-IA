@@ -1,3 +1,4 @@
+import type { Textos } from "@/src/sistema";
 import { telefonoLegible } from "@/src/telefono";
 
 const zona = "America/Argentina/Buenos_Aires";
@@ -14,10 +15,9 @@ export const dia = (d: Date | string) =>
   typeof d === "string" && d.length === 10 ? d.split("-").reverse().join("/") : new Date(d).toLocaleDateString("es-AR", { timeZone: zona, day: "2-digit", month: "2-digit", year: "numeric" });
 export const diaYHora = (d: Date | string) =>
   new Date(d).toLocaleString("es-AR", { timeZone: zona, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-export const entregaLegible = (c: { entrega: string | null; horario: string | null; direccion: string | null }) =>
-  [c.entrega === "envio" ? "Envío" : c.entrega === "retiro" ? "Retira en San Telmo" : null, c.horario, c.direccion].filter(Boolean).join(" · ");
+export const entregaLegible = (c: { entrega: string | null; horario: string | null; direccion: string | null }, textos: Textos) =>
+  [c.entrega && textos.opciones("entrega", { envio: "Envío", retiro: "Retira en San Telmo" })[c.entrega], c.horario, c.direccion].filter(Boolean).join(" · ");
 export const ORIGENES: Record<string, string> = { manual: "Cargado a mano", planilla: "Planilla", whatsapp: "WhatsApp", catalogo: "Catálogo", formulario: "Formulario web" };
-export const TIPOS: Record<string, string> = { particular: "Particular", empresa: "Empresa" };
 export { telefonoLegible };
 export { plano } from "@/src/texto";
 export const enWhatsApp = (t: string) => `https://wa.me/${t}`;

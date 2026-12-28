@@ -127,6 +127,7 @@ La tabla `actividad` sigue aparte: tiene las notas y los cambios de etapa que hi
 En Ajustes, Propiedades, un administrador suma datos propios a clientes, pedidos y productos. Las definiciones van en la tabla `propiedades` y los valores en la columna JSONB `propiedades` de cada tabla, con el nombre interno como clave.
 
 - El nombre interno y el tipo no cambian después de crearla. Archivar una propiedad o una opción la oculta y conserva lo cargado.
+- Las que vienen con la app están en `src/sistema.ts`. Un administrador les cambia nombre, grupo, orden, si se exigen al cargar a mano y el nombre de algunas opciones. Solo se guarda lo que cambió, en `propiedades_sistema`. El nombre interno, el tipo, las etapas y los responsables no se tocan, y la IA usa siempre los textos del código.
 - Lo obligatorio se exige solo al cargar a mano (`validarCarga`). Lo que entra por WhatsApp, la web o una planilla nunca se frena.
 - La IA no las lee ni las escribe.
 

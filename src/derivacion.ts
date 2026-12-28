@@ -38,8 +38,8 @@ export const ETIQUETAS: Record<Categoria, string> = {
 /** No son pedidos, así que no se ofrecen al cargarlos. La IA los sigue pasando a una persona y quedan en el tablero. */
 const APARTE: Categoria[] = ["alergia_o_celiaquia", "reclamo"];
 /** Los tipos que se pueden elegir. Si el pedido ya tiene uno de los de aparte, también aparece, para no cambiárselo. */
-export const tiposDePedido = (actual?: string): Record<string, string> =>
-  Object.fromEntries(Object.entries(ETIQUETAS).filter(([c]) => c === actual || !APARTE.includes(c as Categoria)));
+export const tiposDePedido = (actual?: string, nombres: Record<string, string> = ETIQUETAS): Record<string, string> =>
+  Object.fromEntries(Object.entries(nombres).filter(([c]) => c === actual || !APARTE.includes(c as Categoria)));
 
 /** Traduce el "Asunto" del formulario web, aunque cambien un poco los textos. */
 export function categoriaDeAsunto(asunto: string): Categoria {

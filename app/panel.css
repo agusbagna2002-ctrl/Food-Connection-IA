@@ -117,7 +117,8 @@ article.flota::before { opacity: 1; }
 .lateral .dato > [aria-invalid] { border-color: var(--rojo); background: var(--suave); }
 .dato > textarea { field-sizing: content; min-height: 40px; max-height: 240px; }
 
-.dato.multiple { grid-column: 1 / -1; }
+:is(.datos, .campos) > :is(.multiple, .largo, .ancha) { grid-column: 1 / -1; }
+.campos { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .fichas { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
 .lateral .fichas button { padding: 0 16px; line-height: 32px; font-size: 14px; background: var(--gris); color: var(--tinta) !important; }
 .lateral .fichas button:hover { background: var(--linea); }

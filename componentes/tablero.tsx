@@ -3,22 +3,25 @@
 import { useEffect, useMemo, useOptimistic, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
-import { ETIQUETAS, NOMBRES, tiposDePedido } from "@/src/derivacion";
+import { NOMBRES, tiposDePedido } from "@/src/derivacion";
 import { ESTADOS, type Estado } from "@/src/estados";
 import type { Consulta } from "@/src/panel";
 import { cumpleTodo, type Filtros, type Propiedad } from "@/src/propiedades";
+import { useTextos } from "./definiciones";
 import { useBorrarPedido } from "./ficha-pedido";
-import { dia, entregaLegible, ORIGENES, pesos, plano, TIPOS } from "./formato";
+import { dia, entregaLegible, ORIGENES, pesos, plano } from "./formato";
 import { FiltrosPropios } from "./propiedades";
 import { usePanel } from "./panel";
 
-const tipoDe = (c: Consulta) => ETIQUETAS[c.categoria as keyof typeof ETIQUETAS] ?? c.categoria;
 const productosDe = (c: Consulta) => (c.detalle ?? []).map((l) => `${l.cantidad} x ${l.nombre}`).join(", ");
-const buscable = (c: Consulta) =>
-  plano([c.contacto, c.empresa, c.telefono, c.email, c.resumen, productosDe(c), tipoDe(c), c.direccion].filter(Boolean).join(" "));
+const buscable = (c: Consulta, tipo: string) =>
+  plano([c.contacto, c.empresa, c.telefono, c.email, c.resumen, productosDe(c), tipo, c.direccion].filter(Boolean).join(" "));
 
 export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consultas: Consulta[]; propiedades: Propiedad[]; hoy: string; desde?: string; hasta?: string }) {
   const { abrir, mover, puede } = usePanel();
+  const textos = useTextos("pedido");
+  const nombres = textos.opciones("categoria");
+  const tipoDe = (c: Consulta) => nombres[c.categoria] ?? c.categoria;
   const [pasando, pasar] = useTransition();
   // La tarjeta cambia de columna al soltarla. Si el servidor falla, vuelve sola.
   const [visibles, adelantar] = useOptimistic(consultas, (todas, m: { id: string; estado: Estado }) =>
@@ -38,12 +41,12 @@ export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consult
     const palabras = plano(texto).split(/\s+/).filter(Boolean);
     return visibles.filter((c) => {
       if ((de && c.responsable !== de) || (tipo && c.tipo !== tipo) || (categoria && c.categoria !== categoria) || (origen && c.origen !== origen) || !cumpleTodo(propiedades, c.propiedades, propios)) return false;
-      const t = palabras.length ? buscable(c) : "";
+      const t = palabras.length ? buscable(c, tipoDe(c)) : "";
       return palabras.every((p) => t.includes(p));
     });
-  }, [visibles, texto, de, tipo, categoria, origen, propiedades, propios]);
+  }, [visibles, texto, de, tipo, categoria, origen, propiedades, propios, nombres]); // eslint-disable-line react-hooks/exhaustive-deps
   // Las alergias y los reclamos solo se ofrecen si hay alguno en el tablero.
-  const categorias = Object.assign(tiposDePedido(categoria), ...consultas.map((c) => ({ [c.categoria]: tipoDe(c) })));
+  const categorias = Object.assign(tiposDePedido(categoria, nombres), ...consultas.map((c) => ({ [c.categoria]: tipoDe(c) })));
   const hayFiltro = Boolean(texto || de || tipo || categoria || origen || Object.keys(propios).length || desde || hasta);
 
   return (
@@ -55,7 +58,7 @@ export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consult
       <div className="herramientas">
         <input type="search" aria-label="Buscar pedido" placeholder="Buscar por cliente, producto o detalle" value={texto} onChange={(e) => setTexto(e.target.value)} />
         <FiltroFechas hoy={hoy} desde={desde} hasta={hasta} />
-        <select aria-label="Tipo de pedido" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+        <select aria-label={textos.etiqueta("categoria")} value={categoria} onChange={(e) => setCategoria(e.target.value)}>
           <option value="">Todos los tipos de pedido</option>
           {Object.entries<string>(categorias).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
@@ -66,13 +69,13 @@ export function Tablero({ consultas, propiedades, hoy, desde, hasta }: { consult
           <option value="formulario">Entraron por el formulario web</option>
           <option value="manual">Cargados a mano</option>
         </select>
-        <select aria-label="Responsable" value={de} onChange={(e) => setDe(e.target.value)}>
+        <select aria-label={textos.etiqueta("responsable")} value={de} onChange={(e) => setDe(e.target.value)}>
           <option value="">Todos los responsables</option>
           {Object.entries(NOMBRES).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
-        <select aria-label="Particular o empresa" value={tipo} onChange={(e) => setTipo(e.target.value)}>
+        <select aria-label={textos.etiqueta("tipo")} value={tipo} onChange={(e) => setTipo(e.target.value)}>
           <option value="">Particulares y empresas</option>
-          {Object.entries(TIPOS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+          {Object.entries(textos.opciones("tipo")).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
         <FiltrosPropios propiedades={propiedades} filtros={propios} onCambio={setPropios} />
       </div>
@@ -126,7 +129,9 @@ function Arrastrable({ c }: { c: Consulta }) {
 function Tarjeta({ c, flota }: { c: Consulta; flota?: boolean }) {
   const { abrir, puede } = usePanel();
   const borrar = useBorrarPedido();
+  const textos = useTextos("pedido");
   const productos = productosDe(c);
+  const entrega = entregaLegible(c, textos);
   return (
     <article className={flota ? "flota" : undefined} onClick={() => abrir({ pedido: c.id })}>
       <button className="nombre" onClick={(e) => { e.stopPropagation(); abrir({ pedido: c.id }); }}>{c.contacto}</button>
@@ -134,10 +139,10 @@ function Tarjeta({ c, flota }: { c: Consulta; flota?: boolean }) {
         className="cruz" aria-label={`Eliminar pedido de ${c.contacto}`} title="Eliminar pedido"
         onClick={(e) => { e.stopPropagation(); borrar(c); }}
       >×</button>}
-      <p className="tenue">{tipoDe(c)}{c.tipo && <em className={`chip ${c.tipo}`}>{TIPOS[c.tipo]}</em>}</p>
+      <p className="tenue">{textos.opciones("categoria")[c.categoria] ?? c.categoria}{c.tipo && <em className={`chip ${c.tipo}`}>{textos.opciones("tipo")[c.tipo]}</em>}</p>
       {(productos || c.resumen) && <p className="resumen">{productos || c.resumen}</p>}
       {c.total != null && <p><b>{pesos(c.total)}</b></p>}
-      {(c.fecha_evento || entregaLegible(c)) && <p>{[c.fecha_evento && `Para el ${dia(c.fecha_evento)}`, entregaLegible(c)].filter(Boolean).join(" · ")}</p>}
+      {(c.fecha_evento || entrega) && <p>{[c.fecha_evento && `Para el ${dia(c.fecha_evento)}`, entrega].filter(Boolean).join(" · ")}</p>}
       <p className="pie-tarjeta">{NOMBRES[c.responsable as keyof typeof NOMBRES] ?? c.responsable} · {ORIGENES[c.origen]} · {dia(c.creado)}</p>
     </article>
   );

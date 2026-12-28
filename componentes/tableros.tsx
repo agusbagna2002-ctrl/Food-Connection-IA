@@ -4,7 +4,8 @@ import { useTransition, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { NOMBRES, tiposDePedido } from "@/src/derivacion";
 import { FILTROS, PERIODOS, TRAMOS, type Cifra, type ClavePeriodo, type Periodo } from "@/src/metricas";
-import { legible, ORIGENES, TIPOS } from "./formato";
+import { useTextos } from "./definiciones";
+import { legible, ORIGENES } from "./formato";
 import { usePanel } from "./panel";
 
 /** Lo que la pantalla necesita de una cifra. La lista se pide recién al tocarla. */
@@ -36,11 +37,12 @@ function useDireccion() {
 /** Los filtros quedan en la dirección: se puede guardar o compartir. */
 export function FiltrosTablero({ periodo }: { periodo?: Periodo & { clave: ClavePeriodo } }) {
   const { actual, cargando, ir } = useDireccion();
+  const textos = useTextos("pedido");
   const opciones = {
-    categoria: ["Todos los tipos de pedido", tiposDePedido(actual.get("categoria") ?? undefined)],
+    categoria: ["Todos los tipos de pedido", tiposDePedido(actual.get("categoria") ?? undefined, textos.opciones("categoria"))],
     origen: ["Todas las entradas", { whatsapp: ORIGENES.whatsapp!, catalogo: ORIGENES.catalogo!, formulario: ORIGENES.formulario!, manual: ORIGENES.manual! }],
     responsable: ["Todos los responsables", NOMBRES],
-    tipo: ["Particulares y empresas", TIPOS],
+    tipo: ["Particulares y empresas", textos.opciones("tipo")],
   } as const satisfies Record<(typeof FILTROS)[number], readonly [string, Record<string, string>]>;
   return (
     <div className="herramientas" aria-busy={cargando}>

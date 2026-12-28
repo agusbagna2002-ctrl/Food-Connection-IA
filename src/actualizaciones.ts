@@ -70,6 +70,18 @@ alter table contactos add column if not exists propiedades jsonb not null defaul
 alter table consultas add column if not exists propiedades jsonb not null default '{}';
 alter table productos add column if not exists propiedades jsonb not null default '{}';
 
+-- lo que un administrador cambió de las propiedades que vienen con la app; vacío es "como viene"
+create table if not exists propiedades_sistema (
+  objeto text not null check (objeto in ('cliente', 'pedido', 'producto')),
+  nombre text not null,
+  etiqueta text,
+  grupo text,
+  orden integer,
+  obligatoria boolean not null default false, -- solo en la carga a mano
+  opciones jsonb,
+  primary key (objeto, nombre)
+);
+
 -- quienes ya estaban quedan como administradores; de ahí en más, si no se dice otra cosa, lector
 alter table usuarios add column if not exists rol text not null default 'administrador' check (rol in ('administrador', 'data_entry', 'lector'));
 alter table usuarios alter column rol set default 'lector';
@@ -86,7 +98,8 @@ export async function actualizarTablas(db: Base): Promise<void> {
   const { rows } = await db.query<{ creada: boolean; al_dia: boolean }>(
     `select to_regclass('contactos') is not null as creada,
        exists (select 1 from pg_attribute where attrelid = to_regclass('usuarios') and attname = 'rol' and not attisdropped)
-         and exists (select 1 from pg_constraint where conname = 'consultas_origen_check' and pg_get_constraintdef(oid) like '%catalogo%') as al_dia`);
+         and exists (select 1 from pg_constraint where conname = 'consultas_origen_check' and pg_get_constraintdef(oid) like '%catalogo%')
+         and to_regclass('propiedades_sistema') is not null as al_dia`);
   if (!rows[0]!.creada || rows[0]!.al_dia) return;
   // Postgres corre todo este texto como una sola transacción. El candado evita que dos servidores lo hagan a la vez.
   await db.query(`select pg_advisory_xact_lock(731001); ${CAMBIOS}`);

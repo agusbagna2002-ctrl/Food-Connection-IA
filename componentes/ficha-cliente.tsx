@@ -2,22 +2,22 @@
 
 import { useRef, useState } from "react";
 import { agregarNota, borrarContacto, cambiarContacto, pausar } from "@/app/acciones";
-import { ETIQUETAS } from "@/src/derivacion";
 import { cuitLegible, dniLegible } from "@/src/documentos";
 import { ESTADOS, type Estado } from "@/src/estados";
 import type { Consulta, FichaContacto, Hecho } from "@/src/panel";
-import { Dato } from "./dato";
-import { CON_VACIO } from "./ficha-pedido";
+import { useTextos } from "./definiciones";
 import { dia, diaYHora, enWhatsApp, nombreDe, ORIGENES, pesos, telefonoLegible } from "./formato";
-import { FUENTES } from "@/src/fuentes";
 import { Historial } from "./historial";
 import { usePanel } from "./panel";
-import { DatosPropios } from "./propiedades";
+import { DatosFicha } from "./propiedades";
 import { Espera, useTraer } from "./panel-lateral";
 
 type Datos = { ficha: FichaContacto; pedidos: Consulta[]; hechos: Hecho[]; charla: { rol: "cliente" | "ia"; texto: string; creado: string }[] };
 
-const tipoDe = (p: Consulta) => ETIQUETAS[p.categoria as keyof typeof ETIQUETAS] ?? p.categoria;
+function useTipoDe() {
+  const textos = useTextos("pedido");
+  return (p: Consulta) => textos.opciones("categoria")[p.categoria] ?? p.categoria;
+}
 
 export function useBorrarCliente() {
   const { avisar, cerrar, hacer, preguntar } = usePanel();
@@ -37,6 +37,7 @@ export function FichaCliente({ id }: { id: string }) {
   const { datos, falta } = useTraer<Datos>(`/api/panel/clientes/${id}`);
   const { abrir, hacer, puede } = usePanel();
   const borrar = useBorrarCliente();
+  const tipoDe = useTipoDe();
   const [vista, setVista] = useState<"actividad" | "cambios" | "charla">("actividad");
   if (!datos) return <Espera falta={falta} />;
   const { ficha: c, pedidos, hechos, charla } = datos;
@@ -54,23 +55,21 @@ export function FichaCliente({ id }: { id: string }) {
         </div>
       </header>
 
-      <section>
-        <h3>Datos</h3>
-        <div className="datos">
-          <Dato etiqueta="Nombre" obligatorio valor={c.nombre} vacio={c.nombre_whatsapp ?? "Agregar"} guardar={guardar("nombre")} />
-          <Dato etiqueta="Apellido" valor={c.apellido} guardar={guardar("apellido")} />
-          <Dato etiqueta="Celular" obligatorio tipo="tel" valor={telefonoLegible(c.telefono)} guardar={guardar("telefono")} />
-          <Dato etiqueta="Mail" tipo="email" valor={c.email} guardar={guardar("email")} />
-          <Dato etiqueta="DNI" valor={dniLegible(c.dni)} guardar={guardar("dni")} />
-          <Dato etiqueta="Origen del contacto" sugerencias={FUENTES} valor={c.fuente} guardar={guardar("fuente")} />
-          <Dato etiqueta="Particular o empresa" opciones={CON_VACIO} valor={c.tipo} guardar={guardar("tipo")} />
-          {(c.tipo === "empresa" || c.empresa) && <Dato etiqueta="Empresa" valor={c.empresa} guardar={guardar("empresa")} />}
-          {(c.tipo === "empresa" || c.cuit) && <Dato etiqueta="CUIT/CUIL de la empresa" valor={cuitLegible(c.cuit)} guardar={guardar("cuit")} />}
-        </div>
-        <Dato etiqueta="Notas" tipo="largo" valor={c.notas} guardar={guardar("notas")} />
-      </section>
-
-      <DatosPropios objeto="cliente" id={id} valores={c.propiedades} />
+      <DatosFicha
+        objeto="cliente" id={id} valores={c.propiedades}
+        datos={{
+          nombre: { valor: c.nombre, vacio: c.nombre_whatsapp ?? undefined, guardar: guardar("nombre") },
+          apellido: { valor: c.apellido, guardar: guardar("apellido") },
+          telefono: { valor: telefonoLegible(c.telefono), guardar: guardar("telefono") },
+          email: { valor: c.email, guardar: guardar("email") },
+          dni: { valor: dniLegible(c.dni), guardar: guardar("dni") },
+          fuente: { valor: c.fuente, guardar: guardar("fuente") },
+          tipo: { valor: c.tipo, guardar: guardar("tipo") },
+          empresa: (c.tipo === "empresa" || Boolean(c.empresa)) && { valor: c.empresa, guardar: guardar("empresa") },
+          cuit: (c.tipo === "empresa" || Boolean(c.cuit)) && { valor: cuitLegible(c.cuit), guardar: guardar("cuit") },
+          notas: { valor: c.notas, guardar: guardar("notas") },
+        }}
+      />
 
       <section>
         <h3>Pedidos <small>{pedidos.length}</small></h3>
@@ -138,6 +137,7 @@ function Nota({ contacto }: { contacto: string }) {
 
 function Suceso({ h, pedido }: { h: Hecho; pedido?: Consulta }) {
   const { abrir } = usePanel();
+  const tipoDe = useTipoDe();
   const cual = pedido && <button className="enlace" onClick={() => abrir({ pedido: pedido.id })}>{tipoDe(pedido)}</button>;
   const quien = h.autor ?? "Alguien";
   return (

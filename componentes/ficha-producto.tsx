@@ -3,11 +3,10 @@
 import { useState } from "react";
 import { borrarProducto, cambiarProducto, crearProducto } from "@/app/acciones";
 import type { FilaProducto } from "@/src/panel";
-import { Dato } from "./dato";
 import { pesos } from "./formato";
 import { Historial } from "./historial";
 import { usePanel } from "./panel";
-import { CamposPropios, DatosPropios, propiasDe } from "./propiedades";
+import { Campos, DatosFicha, propiasDe } from "./propiedades";
 import { Espera, useTraer } from "./panel-lateral";
 
 const mismos = (rubros: string[]) => Object.fromEntries(rubros.map((r) => [r, r]));
@@ -39,29 +38,20 @@ export function FichaProducto({ id }: { id: string }) {
         <p className="tenue">{p.rubro}</p>
         <h2>{p.nombre}</h2>
       </header>
-      <section>
-        <h3>Precios</h3>
-        <div className="datos">
-          <Dato etiqueta="Transferencia ($)" tipo="numero" valor={p.transferencia} guardar={guardar("transferencia")} />
-          <Dato etiqueta="Efectivo ($)" tipo="numero" valor={p.efectivo} guardar={guardar("efectivo")} />
-        </div>
-        {p.efectivo === null && p.transferencia === null && <p className="tenue">Sin precio, la IA no lo cotiza y pasa la charla a una persona.</p>}
-        {p.lote && <p className="tenue">El precio es por {p.lote} {p.unidad ?? "unidades"}{p.transferencia !== null && `: ${pesos(Math.round(p.transferencia / p.lote))} cada una por transferencia`}.</p>}
-      </section>
-      <section>
-        <h3>Datos</h3>
-        <Dato etiqueta="Nombre" obligatorio valor={p.nombre} guardar={guardar("nombre")} />
-        <Dato etiqueta="Qué incluye o de qué se trata" tipo="largo" valor={p.incluye} guardar={guardar("incluye")} />
-        <div className="datos">
-          <Dato etiqueta="Rubro" obligatorio opciones={mismos(rubros)} valor={p.rubro} guardar={guardar("rubro")} />
-          <Dato etiqueta="Estado" opciones={{ si: "Se ofrece", no: "No se ofrece" }} valor={p.activo ? "si" : "no"} guardar={guardar("activo")} />
-          <Dato etiqueta="Para cuántas personas" tipo="numero" valor={p.personas} guardar={guardar("personas")} />
-          <Dato etiqueta="Vigente hasta" tipo="fecha" valor={p.hasta} guardar={guardar("hasta")} />
-          <Dato etiqueta="Se vende de a" tipo="numero" valor={p.lote} guardar={guardar("lote")} />
-          <Dato etiqueta="Unidad" valor={p.unidad} guardar={guardar("unidad")} />
-        </div>
-      </section>
-      <DatosPropios objeto="producto" id={id} valores={p.propiedades} />
+      <DatosFicha
+        objeto="producto" id={id} valores={p.propiedades}
+        datos={{
+          ...Object.fromEntries((["transferencia", "efectivo", "nombre", "incluye", "personas", "hasta", "lote", "unidad"] as const).map((n) => [n, { valor: p[n], guardar: guardar(n) }])),
+          rubro: { valor: p.rubro, opciones: mismos(rubros), guardar: guardar("rubro") },
+          activo: { valor: p.activo ? "si" : "no", guardar: guardar("activo") },
+        }}
+        nota={{ de: "transferencia", texto: (
+          <>
+            {p.efectivo === null && p.transferencia === null && <p className="tenue">Sin precio, la IA no lo cotiza y pasa la charla a una persona.</p>}
+            {p.lote && <p className="tenue">El precio es por {p.lote} {p.unidad ?? "unidades"}{p.transferencia !== null && `: ${pesos(Math.round(p.transferencia / p.lote))} cada una por transferencia`}.</p>}
+          </>
+        ) }}
+      />
       <section>
         <h3>Historial de cambios</h3>
         <Historial objeto="producto" id={id} />
@@ -93,27 +83,13 @@ export function NuevoProducto({ rubro }: { rubro: string | null }) {
           abrir({ producto: r.id });
         }}
       >
-        <label>Nombre *<input name="nombre" maxLength={200} required autoFocus /></label>
-        <label>Rubro *
-          <select name="rubro" defaultValue={rubro && rubros.includes(rubro) ? rubro : ""} required>
-            <option value="" disabled>Elegir</option>
-            {rubros.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-        </label>
-        <label>Qué incluye o de qué se trata<textarea name="incluye" rows={3} maxLength={2000} /></label>
-        <div className="fila">
-          <label>Transferencia ($)<input name="transferencia" inputMode="numeric" /></label>
-          <label>Efectivo ($)<input name="efectivo" inputMode="numeric" /><small>Ya con el descuento</small></label>
-        </div>
-        <div className="fila">
-          <label>Para cuántas personas<input name="personas" inputMode="numeric" /></label>
-          <label>Vigente hasta<input name="hasta" type="date" /></label>
-        </div>
-        <div className="fila">
-          <label>Se vende de a<input name="lote" inputMode="numeric" /><small>Si es 20, el precio es por las 20</small></label>
-          <label>Unidad<input name="unidad" maxLength={100} /></label>
-        </div>
-        <CamposPropios objeto="producto" />
+        <Campos
+          objeto="producto" foco="nombre"
+          ajustes={{
+            rubro: { opciones: mismos(rubros), valor: rubro && rubros.includes(rubro) ? rubro : "" },
+            efectivo: { ayuda: "Ya con el descuento" }, lote: { ayuda: "Si es 20, el precio es por las 20" },
+          }}
+        />
         <button disabled={guardando} aria-busy={guardando}>Agregar producto</button>
       </form>
     </>

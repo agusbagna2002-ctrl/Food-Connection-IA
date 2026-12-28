@@ -1,5 +1,6 @@
 // Propiedades de clientes, pedidos y productos: las del sistema y las que crea el equipo. Sin base ni zod: también lo usa el navegador.
 import type { Objeto } from "./cambios";
+import { DEL_SISTEMA, type DelSistema } from "./sistema";
 import { plano } from "./texto";
 
 export const TIPOS_PROPIEDAD = {
@@ -18,26 +19,9 @@ export const NOMBRE_OBJETO: Record<Objeto, string> = { cliente: "Clientes", pedi
 export const conOpciones = (t: TipoPropiedad) => t === "seleccion" || t === "multiple";
 export const nombreInterno = (etiqueta: string) => plano(etiqueta).replace(/[^a-z0-9]+/g, "_").replace(/^[_0-9]+|_+$/g, "").slice(0, 50).replace(/_+$/, "");
 
-type DelSistema = [nombre: string, tipo: string, obligatoria?: true];
-/** Las columnas de siempre. Se muestran, pero no se editan ni se archivan. */
-export const DEL_SISTEMA: Record<Objeto, DelSistema[]> = {
-  cliente: [
-    ["nombre", "Texto", true], ["apellido", "Texto"], ["telefono", "Teléfono", true], ["email", "Mail"], ["dni", "Texto"], ["fuente", "Texto"], ["tipo", "Selección única"],
-    ["empresa", "Texto"], ["cuit", "Texto"], ["notas", "Texto largo"], ["nombre_whatsapp", "Automática"], ["origen", "Automática"], ["id_externo", "Automática"],
-  ],
-  pedido: [
-    ["contacto_id", "Cliente", true], ["categoria", "Selección única", true], ["estado", "Etapa"], ["responsable", "Selección única"], ["tipo", "Selección única"], ["resumen", "Texto largo"],
-    ["detalle", "Productos"], ["medio_pago", "Selección única"], ["total", "Moneda"], ["costo_envio", "Moneda"], ["fecha_evento", "Fecha"], ["personas", "Número"], ["entrega", "Selección única"],
-    ["horario", "Texto"], ["direccion", "Texto"], ["origen", "Automática"], ["confirmado_por", "Automática"], ["confirmado_en", "Automática"],
-  ],
-  producto: [
-    ["nombre", "Texto", true], ["rubro", "Selección única", true], ["incluye", "Texto largo"], ["transferencia", "Moneda"], ["efectivo", "Moneda"], ["personas", "Número"],
-    ["hasta", "Fecha"], ["lote", "Número"], ["unidad", "Texto"], ["activo", "Sí o no"],
-  ],
-};
 /** Nombres que no puede usar una propiedad nueva: las columnas de las tablas y las de las descargas. */
 export const reservado = (objeto: Objeto, nombre: string): boolean =>
-  DEL_SISTEMA[objeto].some(([n]) => n === nombre) || ["id", "creado", "actualizado", "orden", "propiedades"].includes(nombre)
+  DEL_SISTEMA[objeto].some((p) => p.nombre === nombre) || ["id", "creado", "actualizado", "orden", "propiedades"].includes(nombre)
   || (objeto === "pedido" && ["contacto", "telefono"].includes(nombre));
 
 const opcion = (p: Pick<Propiedad, "opciones">, v: unknown) => p.opciones.find((o) => o.valor === v)?.etiqueta ?? String(v);
@@ -60,8 +44,13 @@ export function valorLegible(p: Pick<Propiedad, "tipo" | "opciones">, v: unknown
 export const comoTexto = (v: Valor | undefined): string | number | null =>
   v === undefined ? null : typeof v === "boolean" ? (v ? "si" : "no") : Array.isArray(v) ? v.join(",") : v;
 
+export const esDelSistema = (p: Propiedad | DelSistema): p is DelSistema => p.id.startsWith("sistema.");
+/** Las que tienen lugar en la ficha, del sistema y del equipo, en su orden. */
+export const enFicha = (sistema: DelSistema[], propias: Propiedad[]): (Propiedad | (DelSistema & { grupo: string }))[] =>
+  [...sistema.filter((p): p is DelSistema & { grupo: string } => Boolean(p.grupo)), ...propias.filter((p) => !p.archivada)].sort((a, b) => a.orden - b.orden);
+
 /** Agrupadas como en la ficha: los grupos van en el orden de su primera propiedad. */
-export function porGrupo<T extends Pick<Propiedad, "grupo">>(propiedades: T[]): [grupo: string, suyas: T[]][] {
+export function porGrupo<T extends { grupo: string }>(propiedades: T[]): [grupo: string, suyas: T[]][] {
   const grupos = new Map<string, T[]>();
   for (const p of propiedades) grupos.set(p.grupo, [...(grupos.get(p.grupo) ?? []), p]);
   return [...grupos];

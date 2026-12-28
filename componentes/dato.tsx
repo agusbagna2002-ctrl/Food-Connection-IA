@@ -10,6 +10,8 @@ type Props = {
   obligatorio?: boolean; sugerencias?: readonly string[];
   /** Se puede elegir más de una de las opciones. El valor las lleva separadas por comas. */
   multiple?: boolean;
+  /** Ocupa todo el renglón. */
+  ancho?: boolean;
 };
 
 /** Un dato que se edita ahí mismo. Se guarda al salir del campo o con Enter; Escape lo deja como estaba. */
@@ -17,7 +19,7 @@ export function Dato(p: Props) {
   return p.multiple ? <DatoMultiple {...p} /> : <DatoSimple {...p} />;
 }
 
-function DatoSimple({ etiqueta, valor, guardar, tipo = "texto", opciones, vacio: siVacio = "Agregar", obligatorio, sugerencias }: Props) {
+function DatoSimple({ etiqueta, valor, guardar, tipo = "texto", opciones, vacio: siVacio = "Agregar", obligatorio, sugerencias, ancho }: Props) {
   const { hacer, puede } = usePanel();
   const escrito = typeof valor === "number" ? valor.toLocaleString("es-AR") : valor ?? "";
   const vacio = puede("cargar") ? siVacio : "Sin cargar";
@@ -56,7 +58,7 @@ function DatoSimple({ etiqueta, valor, guardar, tipo = "texto", opciones, vacio:
     },
   };
   return (
-    <label className={`dato ${tipo}`}>
+    <label className={`dato ${tipo}${ancho ? " ancha" : ""}`}>
       <span>{etiqueta}{obligatorio && " *"}{estado === "guardando" && <i>Guardando...</i>}{estado === "listo" && <i>Guardado</i>}</span>
       {opciones ? (
         <select {...comunes} onChange={() => void salir()}>{Object.entries(opciones).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>

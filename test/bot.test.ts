@@ -19,10 +19,11 @@ import {
 } from "../src/panel";
 import { diferencia, estadias, horaDe, leerPeriodo, periodoAnterior, type Cifra } from "../src/metricas";
 import { leerOperacion, leerVentas } from "../src/metricas-base";
-import { cumple, DEL_SISTEMA, type Propiedad, type TipoPropiedad, type Valor } from "../src/propiedades";
+import { cumple, enFicha, type Propiedad, type TipoPropiedad, type Valor } from "../src/propiedades";
 import {
-  archivarPropiedad, cambiarValor, crearPropiedad, editarPropiedad, NoValido, ordenarPropiedades, paraDescargar, propiedadesDe, validar, validarCarga,
+  archivarPropiedad, cambiarValor, crearPropiedad, delSistema, editarDelSistema, editarPropiedad, NoValido, ordenarPropiedades, paraDescargar, propiedadesDe, restaurarDelSistema, validar, validarCarga,
 } from "../src/propiedades-base";
+import { DEL_SISTEMA, faltaCargar, noSeVacia, textosDe } from "../src/sistema";
 import { recibirPedidoCatalogo } from "../src/pedido-catalogo";
 import { crearTablas, hayUsuarios, preparar } from "../src/preparacion";
 import { recibirPedidoWeb } from "../src/pedido-web";
@@ -53,7 +54,7 @@ let memoria: PGlite | undefined;
 
 beforeEach(async () => {
   const sql = (await readFile("sql/001_tablas.sql", "utf8")) + (await readFile("sql/002_catalogo_inicial.sql", "utf8"));
-  const todo = `drop table if exists propiedades, cambios, rubros, actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
+  const todo = `drop table if exists propiedades_sistema, propiedades, cambios, rubros, actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
   if (pool) await pool.query(todo);
   else await (memoria ??= new PGlite()).exec(todo);
   // PGlite no acepta varias sentencias juntas en query, y Postgres sí.
@@ -601,7 +602,7 @@ test("historial: los productos y el cambio de nombre de un rubro", async () => {
 
 test("propiedades: se suman a la base que ya está publicada, sin tocar el historial", async () => {
   const contacto = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
-  await db.query("drop table propiedades");
+  await db.query("drop table propiedades, propiedades_sistema");
   await db.query("alter table usuarios drop column rol");
   for (const t of ["contactos", "consultas", "productos"]) await db.query(`alter table ${t} drop column propiedades`);
   const [antes, cambios] = [await filas("contactos"), await filas("cambios")];
@@ -621,7 +622,7 @@ test("propiedades: las del sistema son las columnas de cada tabla y sus nombres 
   const internas = ["id", "creado", "actualizado", "orden", "propiedades", "procesando_hasta", "pausado_hasta", "derivado_a", "aviso_enviado", "bsuid"];
   for (const [objeto, tabla] of [["cliente", "contactos"], ["pedido", "consultas"], ["producto", "productos"]] as const) {
     const { rows } = await db.query<{ c: string }>("select column_name as c from information_schema.columns where table_name = $1 and table_schema = 'public'", [tabla]);
-    expect(rows.map((x) => x.c).filter((c) => !internas.includes(c)).sort()).toEqual(DEL_SISTEMA[objeto].map(([n]) => n).sort());
+    expect(rows.map((x) => x.c).filter((c) => !internas.includes(c)).sort()).toEqual(DEL_SISTEMA[objeto].map((p) => p.nombre).sort());
   }
   await expect(propiedad("texto", { etiqueta: "Notas" })).rejects.toThrow("ya es una propiedad del sistema");
   await expect(propiedad("texto", { etiqueta: "Notas", nombre: "Mis Notas" })).rejects.toBeInstanceOf(NoValido);
@@ -663,6 +664,77 @@ test("propiedades: editar, ordenar y archivar no toca lo cargado", async () => {
   expect((await propiedadesDe(db, "cliente")).map((x) => x.nombre)).toEqual(["barrio"]);
   await expect(cambiarValor(db, "cliente", ana, "zona", "sur", AGUS)).rejects.toBeInstanceOf(NoValido);
   expect((await filas("contactos"))[0].propiedades).toEqual({ zona: "norte" });
+});
+
+test("propiedades del sistema: se suma su tabla a la base publicada sin tocar lo cargado", async () => {
+  await propiedad("texto", { etiqueta: "Barrio" });
+  await guardarContacto(db, { nombre: "Ana", telefono: "549111", propiedades: { barrio: "Boedo" } }, "manual");
+  await db.query("drop table propiedades_sistema");
+  const antes = [await filas("contactos"), await filas("propiedades"), await filas("cambios"), await filas("productos")];
+  await Promise.all([actualizarTablas(db), actualizarTablas(db)]);
+  expect([await filas("contactos"), await filas("propiedades"), await filas("cambios"), await filas("productos")]).toEqual(antes);
+  expect((await db.query("select * from propiedades_sistema")).rows).toEqual([]);
+});
+
+const editar = (objeto: "cliente" | "pedido" | "producto", nombre: string, mas: object = {}) =>
+  editarDelSistema(db, objeto, nombre, { etiqueta: DEL_SISTEMA[objeto].find((p) => p.nombre === nombre)!.etiqueta, grupo: "", opciones: [], obligatoria: false, ...mas });
+const una = async (objeto: "cliente" | "pedido" | "producto", nombre: string) => (await delSistema(db, objeto)).find((p) => p.nombre === nombre)!;
+
+test("propiedades del sistema: se cambia cómo se ven, y lo cargado y la IA siguen igual", async () => {
+  const tipo = Object.entries(DEL_SISTEMA.pedido.find((p) => p.nombre === "categoria")!.opciones!).map(([valor, etiqueta]) => ({ valor, etiqueta: valor === "pedido" ? "Catálogo" : etiqueta }));
+  await editar("pedido", "categoria", { etiqueta: "Qué pide", opciones: tipo, grupo: "Lo básico", obligatoria: false });
+  const p = await una("pedido", "categoria");
+  expect(p).toMatchObject({ etiqueta: "Qué pide", grupo: "Lo básico", tipo: "Selección única", obligatoria: true, distintas: { pedido: "Catálogo" }, opciones: { pedido: "Catálogo", viandas: "Viandas" } });
+  const textos = textosDe(await delSistema(db, "pedido"));
+  expect([textos.etiqueta("categoria", "Tipo"), textos.etiqueta("tipo", "Tipo"), textos.opciones("entrega", { envio: "Envío" })]).toEqual(["Qué pide", "Tipo", { envio: "Envío" }]);
+  expect(leerCambio({ campo: "categoria", anterior: "viandas", nuevo: "pedido" }, [], await delSistema(db, "pedido"))).toEqual({ etiqueta: "Qué pide", anterior: "Viandas", nuevo: "Catálogo" });
+  expect(leerCambio({ campo: "activo", anterior: true, nuevo: false })).toEqual({ etiqueta: "Estado", anterior: "Se ofrece", nuevo: "No se ofrece" });
+  const contacto = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
+  await crearConsulta(db, { contacto, categoria: "pedido", responsable: "luca", resumen: "x", origen: "manual", total: 1000 });
+  await db.query("update consultas set estado = 'confirmada', confirmado_en = now()");
+  const [grupo] = (await leerVentas(db, new URLSearchParams())).grupos;
+  expect([grupo!.titulo, grupo!.cifras.map((c) => [c.clave, c.nombre])]).toEqual(["Qué pide", [["categoria:pedido", "Catálogo"]]]);
+  expect(tiposDePedido()).toMatchObject({ pedido: "Pedido" }); // lo que usa la IA
+  await restaurarDelSistema(db, "pedido", "categoria");
+  expect(await una("pedido", "categoria")).toMatchObject({ etiqueta: "Tipo de pedido", grupo: "Detalle", distintas: {}, cambiada: undefined });
+});
+
+test("propiedades del sistema: no se rompe lo que la app necesita", async () => {
+  await expect(editarDelSistema(db, "pedido", "inventada", { etiqueta: "x", grupo: "", opciones: [], obligatoria: false })).rejects.toThrow("no existe");
+  await expect(editar("pedido", "entrega", { opciones: [{ valor: "retiro", etiqueta: "Retira" }] })).rejects.toThrow("no agregar ni quitar");
+  await expect(editar("pedido", "entrega", { opciones: [{ valor: "retiro", etiqueta: "Va" }, { valor: "envio", etiqueta: "va" }] })).rejects.toThrow("repetida");
+  await expect(editar("cliente", "email", { etiqueta: " " })).rejects.toThrow("Falta el nombre");
+  await editar("pedido", "estado", { etiqueta: "Paso", grupo: "Otro", obligatoria: true, opciones: [{ valor: "nueva", etiqueta: "Cualquiera" }] });
+  expect(await una("pedido", "estado")).toMatchObject({ etiqueta: "Paso", grupo: undefined, obligatoria: false, opciones: { nueva: "Nueva" } });
+  await editar("cliente", "nombre", { obligatoria: false });
+  expect((await una("cliente", "nombre")).obligatoria).toBe(true);
+  await editar("cliente", "fuente", { opciones: [{ etiqueta: "TikTok" }, { etiqueta: "Google" }] });
+  expect((await una("cliente", "fuente")).sugerencias).toEqual(["TikTok", "Google"]);
+});
+
+test("propiedades del sistema: lo obligatorio se exige solo a mano, y solo cuando corresponde", async () => {
+  for (const n of ["email", "cuit"]) await editar("cliente", n, { obligatoria: true });
+  await editar("pedido", "direccion", { obligatoria: true });
+  const [cliente, pedido] = [await delSistema(db, "cliente"), await delSistema(db, "pedido")];
+  expect(faltaCargar(cliente, { nombre: "Ana", tipo: "particular" })?.nombre).toBe("email");
+  expect(faltaCargar(cliente, { email: "a@x.com", tipo: "particular" })).toBeUndefined();
+  expect(faltaCargar(cliente, { email: "a@x.com", tipo: "empresa", cuit: null })?.nombre).toBe("cuit");
+  expect([faltaCargar(pedido, { entrega: "retiro" }), faltaCargar(pedido, { entrega: "envio" })?.nombre]).toEqual([undefined, "direccion"]);
+  expect([noSeVacia(cliente, "email", null)?.nombre, noSeVacia(cliente, "email", "a@x.com"), noSeVacia(cliente, "cuit", null), noSeVacia(cliente, "dni", null)]).toEqual(["email", undefined, undefined, undefined]);
+  expect((await importarContactos(db, "Nombre;Celular\nAna;11 1234-5678")).nuevos).toBe(1);
+});
+
+test("propiedades del sistema: se ordenan junto con las del equipo", async () => {
+  const barrio = await propiedad("texto", { etiqueta: "Barrio", grupo: "Datos" });
+  const orden = async () => enFicha(await delSistema(db, "cliente"), await propiedadesDe(db, "cliente"));
+  const antes = await orden();
+  expect(antes.map((p) => p.nombre).at(-1)).toBe("barrio");
+  await ordenarPropiedades(db, "cliente", [barrio.id, ...antes.slice(0, -1).map((p) => p.id), "sistema.origen", "sistema.inventada"]);
+  expect((await orden()).map((p) => p.nombre)).toEqual(["barrio", ...antes.slice(0, -1).map((p) => p.nombre)]);
+  expect((await db.query<{ nombre: string }>("select nombre from propiedades_sistema")).rows.map((p) => p.nombre)).not.toContain("inventada");
+  await editar("cliente", "email", { etiqueta: "Correo" });
+  expect((await orden())[4]).toMatchObject({ nombre: "email", etiqueta: "Correo" }); // editar no cambia el lugar
+  expect((await propiedad("texto", { etiqueta: "Zona" })).orden).toBeGreaterThan(10);
 });
 
 test("propiedades: guarda el valor y lo registra en el historial", async () => {
@@ -789,7 +861,7 @@ test("permisos: cada acción del panel controla el suyo antes de hacer nada", as
   expect(Object.keys(control).filter((n) => !control[n]).sort()).toEqual([...PUBLICAS].sort());
   const con = (p: Permiso) => Object.keys(control).filter((n) => control[n] === p).sort();
   expect(con("borrar")).toEqual(["borrarContacto", "borrarPedido", "borrarProducto", "eliminarRubro"]);
-  expect(con("ajustes")).toEqual(["agregarPersona", "agregarPropiedad", "archivar", "cambiarPermiso", "cambiarPropiedad", "ordenar", "quitarPersona"]);
+  expect(con("ajustes")).toEqual(["agregarPersona", "agregarPropiedad", "archivar", "cambiarDelSistema", "cambiarPermiso", "cambiarPropiedad", "ordenar", "quitarPersona"]);
 });
 
 test("nadie escribe en pedidos, clientes o productos sin dejar registro", async () => {

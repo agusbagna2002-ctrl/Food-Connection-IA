@@ -1,8 +1,8 @@
 // Cada métrica se define una sola vez, acá. El número sale de sumar su lista de pedidos: la pantalla muestra el número y,
 // al tocarlo, esa misma lista. Todo es en días de Buenos Aires y sin tocar la base.
-import { ETIQUETAS, NOMBRES } from "./derivacion";
 import { ESTADOS, type Estado } from "./estados";
 import type { Consulta } from "./panel";
+import { sistemaDe, textosDe, type Textos } from "./sistema";
 
 /** Un cambio de etapa: de cuál salió, a cuál pasó y cuándo. */
 export type Paso = { de: Estado | null; a: Estado; cuando: Date };
@@ -109,7 +109,7 @@ export const diferencia = (p: Pedido) => (p.total !== null && p.detalle?.length 
 // ---------- Ventas
 
 const ENTRADAS: Record<string, string> = { whatsapp: "WhatsApp", catalogo: "Catálogo", formulario: "Formulario web", manual: "Cargado a mano" };
-const TIPOS: Record<string, string> = { particular: "Particular", empresa: "Empresa", [SIN_DEFINIR]: "Sin definir" };
+const DE_FABRICA = textosDe(sistemaDe("pedido"));
 export const PRINCIPALES = 10;
 
 /** Días seguidos hasta un mes, semanas hasta seis meses y después meses. */
@@ -138,7 +138,7 @@ export function estadias(creado: Date, pasos: Paso[]): Partial<Record<Estado, nu
   return r;
 }
 
-export function ventas(todos: Pedido[], pasos: Map<string, Paso[]>, periodo: Periodo, filtros: FiltrosPedido) {
+export function ventas(todos: Pedido[], pasos: Map<string, Paso[]>, periodo: Periodo, filtros: FiltrosPedido, textos: Textos = DE_FABRICA) {
   const { cifras, anotar } = cuaderno();
   const pedidos = todos.filter(cumple(filtros));
   const vendidosEn = (t: Periodo) => pedidos.filter((p) => VENDIDOS.includes(p.estado) && en(p.confirmado_dia, t));
@@ -181,10 +181,10 @@ export function ventas(todos: Pedido[], pasos: Map<string, Paso[]>, periodo: Per
     },
     evolucion: partes(periodo).map((x) => ({ eje: x.nombre, ...anotar(`dia:${x.tramo.desde}`, tramo(x.tramo), "Vendido en esos días, según cuándo se confirmó el pago.", "pesos", vendidos.filter((p) => en(p.confirmado_dia, x.tramo)), total) })),
     grupos: [
-      grupo("categoria", "Tipo de pedido", "Vendido según el tipo de pedido.", (p) => p.categoria, (g) => ETIQUETAS[g as keyof typeof ETIQUETAS] ?? g),
+      grupo("categoria", textos.etiqueta("categoria"), "Vendido según el tipo de pedido.", (p) => p.categoria, (g) => textos.opciones("categoria")[g] ?? g),
       grupo("origen", "Entrada", "Vendido según por dónde entró el pedido.", (p) => p.origen, (g) => ENTRADAS[g] ?? g),
-      grupo("responsable", "Responsable", "Vendido según quién tiene a cargo el pedido.", (p) => p.responsable, (g) => NOMBRES[g as keyof typeof NOMBRES] ?? g),
-      grupo("tipo", "Particular o empresa", "Vendido según lo que dice el pedido o, si no dice, el cliente.", (p) => p.tipo ?? SIN_DEFINIR, (g) => TIPOS[g] ?? g),
+      grupo("responsable", textos.etiqueta("responsable"), "Vendido según quién tiene a cargo el pedido.", (p) => p.responsable, (g) => textos.opciones("responsable")[g] ?? g),
+      grupo("tipo", textos.etiqueta("tipo"), "Vendido según lo que dice el pedido o, si no dice, el cliente.", (p) => p.tipo ?? SIN_DEFINIR, (g) => (g === SIN_DEFINIR ? "Sin definir" : textos.opciones("tipo")[g] ?? g)),
       grupo("cliente", "Clientes principales", `Los ${PRINCIPALES} clientes con más vendido.`, (p) => p.contacto_id, (_, p) => p.contacto, PRINCIPALES),
     ],
     productos: {
@@ -223,7 +223,7 @@ const falta = (p: Pedido) => [
   !p.fecha_evento && "fecha", !p.horario && "horario", !p.entrega && "retiro o envío", p.entrega === "envio" && !p.direccion && "dirección",
 ].filter(Boolean).join(", ");
 
-export function operacion(todos: Pedido[], hoy: string, dias: Tramo, filtros: FiltrosPedido) {
+export function operacion(todos: Pedido[], hoy: string, dias: Tramo, filtros: FiltrosPedido, textos: Textos = DE_FABRICA) {
   const { cifras, anotar } = cuaderno();
   const pedidos = todos.filter(cumple(filtros));
   const TRAMO: Record<Tramo, Periodo> = {
@@ -232,7 +232,7 @@ export function operacion(todos: Pedido[], hoy: string, dias: Tramo, filtros: Fi
   const hora = (p: Pedido) => horaDe(p.horario) ?? Infinity;
   const entregasEn = (t: Tramo) => pedidos.filter((p) => VENDIDOS.includes(p.estado) && en(p.fecha_evento, TRAMO[t]))
     .sort((a, b) => a.fecha_evento!.localeCompare(b.fecha_evento!) || (hora(a) === hora(b) ? Number(a.id) - Number(b.id) : hora(a) - hora(b)));
-  const formas = Object.entries(ENTREGAS) as [FormaEntrega, string][];
+  const formas = Object.entries(textos.opciones("entrega", ENTREGAS)) as [FormaEntrega, string][];
   const entregas = (Object.keys(TRAMOS) as Tramo[]).map((t) => {
     const suyos = entregasEn(t);
     const explica = "Pedidos confirmados o ya entregados, según la fecha del pedido.";

@@ -1,11 +1,12 @@
 // Propiedades que crea el equipo: definiciones, validación y guardado. Los valores van en la columna `propiedades` de cada tabla.
 import { z } from "zod";
 import type { Base } from "./base";
-import { cambiar, type Objeto, type Quien } from "./cambios";
+import { cambiar, OBJETOS, type Objeto, type Quien } from "./cambios";
 import {
   conOpciones, conRango, leerRango, limite, nombreInterno, reservado, TIPOS_PROPIEDAD, VACIO, valorLegible,
   type Filtros, type OpcionPropiedad, type Propiedad, type TipoPropiedad, type Valor, type Valores,
 } from "./propiedades";
+import { DEL_SISTEMA, ID_SISTEMA, sistemaDe, type Ajuste, type DelSistema } from "./sistema";
 import { plano } from "./texto";
 
 const COLUMNAS = "id::text, objeto, nombre, etiqueta, tipo, grupo, opciones, obligatoria, orden, archivada";
@@ -13,6 +14,15 @@ export const propiedadesDe = async (db: Base, objeto: Objeto, conArchivadas = fa
   (await db.query<Propiedad>(`select ${COLUMNAS} from propiedades where objeto = $1 and (not archivada or $2) order by orden, id`, [objeto, conArchivadas])).rows;
 export const verPropiedad = async (db: Base, id: string): Promise<Propiedad | undefined> =>
   (await db.query<Propiedad>(`select ${COLUMNAS} from propiedades where id = $1`, [id])).rows[0];
+
+const ajustesDe = async (db: Base): Promise<Ajuste[]> => (await db.query<Ajuste>("select objeto, nombre, etiqueta, grupo, orden, obligatoria, opciones from propiedades_sistema")).rows;
+export const delSistema = async (db: Base, objeto: Objeto): Promise<DelSistema[]> => sistemaDe(objeto, await ajustesDe(db));
+export type Definiciones = Record<Objeto, { sistema: DelSistema[]; propias: Propiedad[] }>;
+/** Todas, con las archivadas, para que el historial las siga nombrando. */
+export async function definiciones(db: Base): Promise<Definiciones> {
+  const [ajustes, { rows }] = await Promise.all([ajustesDe(db), db.query<Propiedad>(`select ${COLUMNAS} from propiedades order by orden, id`)]);
+  return Object.fromEntries((Object.keys(OBJETOS) as Objeto[]).map((o) => [o, { sistema: sistemaDe(o, ajustes), propias: rows.filter((p) => p.objeto === o) }])) as Definiciones;
+}
 
 /** Un error para mostrarle tal cual a la persona. */
 export class NoValido extends Error {}
@@ -65,7 +75,7 @@ export async function crearPropiedad(db: Base, datos: unknown): Promise<string> 
   if (reservado(d.objeto, nombre)) throw new NoValido(`"${nombre}" ya es una propiedad del sistema. Elegí otro nombre interno.`);
   const { rows } = await db.query<{ id: string }>(
     `insert into propiedades (objeto, nombre, etiqueta, tipo, grupo, opciones, obligatoria, orden)
-     values ($1, $2, $3, $4, $5, $6::jsonb, $7, (select coalesce(max(orden), 0) + 1 from propiedades where objeto = $1)) on conflict do nothing returning id::text`,
+     values ($1, $2, $3, $4, $5, $6::jsonb, $7, (select coalesce(max(orden), 0) + 1 from (select objeto, orden from propiedades union all select objeto, orden from propiedades_sistema) o where objeto = $1)) on conflict do nothing returning id::text`,
     [d.objeto, nombre, d.etiqueta, d.tipo, d.grupo, JSON.stringify(armarOpciones(d.tipo, d.opciones)), d.obligatoria]);
   if (!rows[0]) throw new NoValido(`Ya hay una propiedad con el nombre interno "${nombre}". Puede estar archivada.`);
   return rows[0].id;
@@ -85,9 +95,44 @@ export async function editarPropiedad(db: Base, id: string, datos: unknown): Pro
 export const archivarPropiedad = (db: Base, id: string, archivada: boolean) =>
   db.query("update propiedades set archivada = $2 where id = $1", [id, archivada]);
 
-/** `ids` es la lista completa en el orden nuevo. */
+/** `ids` es la lista completa en el orden nuevo: las del equipo y las del sistema que tienen lugar en la ficha. */
 export const ordenarPropiedades = (db: Base, objeto: Objeto, ids: string[]) =>
-  db.query("update propiedades p set orden = n.orden from unnest($2::bigint[]) with ordinality n(id, orden) where p.id = n.id and p.objeto = $1", [objeto, ids]);
+  db.query(
+    `with n as (select id, orden::int as orden from unnest($2::text[]) with ordinality u(id, orden)),
+       propias as (update propiedades p set orden = n.orden from n where p.id::text = n.id and p.objeto = $1)
+     insert into propiedades_sistema (objeto, nombre, orden) select $1, substr(id, ${ID_SISTEMA.length + 1}), orden from n where id = any($3::text[])
+     on conflict (objeto, nombre) do update set orden = excluded.orden`,
+    [objeto, ids, DEL_SISTEMA[objeto].filter((p) => p.grupo).map((p) => ID_SISTEMA + p.nombre)]);
+
+const EdicionSistema = Nueva.pick({ etiqueta: true, opciones: true, obligatoria: true }).extend({ grupo: z.string().trim().max(60, "El grupo es demasiado largo.") });
+/** Cambia cómo se ve una propiedad que viene con la app. Lo que queda igual que de fábrica no se guarda. */
+export async function editarDelSistema(db: Base, objeto: Objeto, nombre: string, datos: unknown): Promise<void> {
+  const d = leer(EdicionSistema, datos);
+  const p = DEL_SISTEMA[objeto].find((x) => x.nombre === nombre);
+  if (!p) throw new NoValido("Esa propiedad no existe.");
+  const vistos = new Set<string>();
+  for (const o of d.opciones) {
+    if (vistos.has(plano(o.etiqueta))) throw new NoValido(`La opción "${o.etiqueta}" está repetida.`);
+    vistos.add(plano(o.etiqueta));
+  }
+  let opciones: Ajuste["opciones"] = null;
+  if (p.sugerencias) {
+    const lista = d.opciones.map((o) => o.etiqueta);
+    if (JSON.stringify(lista) !== JSON.stringify(p.sugerencias)) opciones = lista;
+  } else if (p.renombrables) {
+    const valores = Object.keys(p.opciones!);
+    if (d.opciones.length !== valores.length || d.opciones.some((o) => !o.valor || !valores.includes(o.valor))) throw new NoValido("Estas opciones se pueden renombrar, pero no agregar ni quitar.");
+    const distintas = d.opciones.filter((o) => o.etiqueta !== p.opciones![o.valor!]);
+    if (distintas.length) opciones = Object.fromEntries(distintas.map((o) => [o.valor!, o.etiqueta]));
+  }
+  await db.query(
+    `insert into propiedades_sistema (objeto, nombre, etiqueta, grupo, obligatoria, opciones) values ($1, $2, $3, $4, $5, $6::jsonb)
+     on conflict (objeto, nombre) do update set etiqueta = excluded.etiqueta, grupo = excluded.grupo, obligatoria = excluded.obligatoria, opciones = excluded.opciones`,
+    [objeto, nombre, d.etiqueta === p.etiqueta ? null : d.etiqueta, !p.grupo || !d.grupo || d.grupo === p.grupo ? null : d.grupo, Boolean(p.exigible && d.obligatoria), opciones && JSON.stringify(opciones)]);
+}
+/** Vuelve a como vino con la app. El orden queda. */
+export const restaurarDelSistema = (db: Base, objeto: Objeto, nombre: string) =>
+  db.query("update propiedades_sistema set etiqueta = null, grupo = null, obligatoria = false, opciones = null where objeto = $1 and nombre = $2", [objeto, nombre]);
 
 // ---- Valores ----
 

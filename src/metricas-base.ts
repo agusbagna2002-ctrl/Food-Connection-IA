@@ -3,7 +3,10 @@ import type { Base } from "./base";
 import { hoyEnArgentina } from "./catalogo";
 import { leerFiltros, leerPeriodo, leerTramo, operacion, periodoAnterior, ventas, type Paso, type Pedido } from "./metricas";
 import { CONSULTA } from "./panel";
+import { delSistema } from "./propiedades-base";
+import { textosDe } from "./sistema";
 
+const textos = async (db: Base) => textosDe(await delSistema(db, "pedido"));
 type Direccion = Pick<URLSearchParams, "get">;
 const EN_DIA = (campo: string) => `(${campo} at time zone 'America/Argentina/Buenos_Aires')::date`;
 const pedidos = async (db: Base, donde: string, valores: unknown[]): Promise<Pedido[]> =>
@@ -29,10 +32,10 @@ export async function leerVentas(db: Base, q: Direccion, hoy = hoyEnArgentina())
     `(p.estado in ('confirmada', 'entregada') and ${EN_DIA("p.confirmado_en")} between $1::date and $3::date) or ${EN_DIA("p.creado")} between $2::date and $3::date`,
     [periodoAnterior(periodo).desde, periodo.desde, periodo.hasta]);
   const pasos = await pasosDe(db, todos.filter((p) => p.creado_dia >= periodo.desde).map((p) => p.id));
-  return ventas(todos, pasos, periodo, leerFiltros(q));
+  return ventas(todos, pasos, periodo, leerFiltros(q), await textos(db));
 }
 
 export async function leerOperacion(db: Base, q: Direccion, hoy = hoyEnArgentina()) {
   const todos = await pedidos(db, "p.estado in ('nueva', 'presupuestada', 'esperando_pago', 'confirmada') or p.estado = 'entregada' and p.fecha_evento >= $1", [hoy]);
-  return operacion(todos, hoy, leerTramo(q), leerFiltros(q));
+  return operacion(todos, hoy, leerTramo(q), leerFiltros(q), await textos(db));
 }

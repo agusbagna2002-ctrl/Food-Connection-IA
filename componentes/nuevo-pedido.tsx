@@ -5,11 +5,11 @@ import { crearPedido } from "@/app/acciones";
 import { tiposDePedido } from "@/src/derivacion";
 import type { FichaContacto } from "@/src/panel";
 import { BuscarCliente } from "./buscar-cliente";
-import { ENTREGAS } from "./ficha-pedido";
-import { nombreDe, TIPOS } from "./formato";
+import { useTextos } from "./definiciones";
+import { nombreDe } from "./formato";
 import { usePanel } from "./panel";
 import { Espera, useTraer } from "./panel-lateral";
-import { CamposPropios, propiasDe } from "./propiedades";
+import { Campos, propiasDe } from "./propiedades";
 import { Elegir, ProductosPedido, totalDe, type PedidoEditable } from "./productos-pedido";
 
 export function NuevoPedido({ para }: { para: string | null }) {
@@ -36,11 +36,13 @@ function ElegirCliente() {
 
 function ConCliente({ id }: { id: string }) {
   const { datos, falta } = useTraer<{ ficha: FichaContacto }>(`/api/panel/clientes/${id}`);
-  return datos ? <Campos cliente={datos.ficha} /> : <Espera falta={falta} />;
+  return datos ? <Formulario cliente={datos.ficha} /> : <Espera falta={falta} />;
 }
 
-function Campos({ cliente }: { cliente: FichaContacto }) {
+function Formulario({ cliente }: { cliente: FichaContacto }) {
   const { abrir, avisar, hacer } = usePanel();
+  const textos = useTextos("pedido");
+  const [entrega, setEntrega] = useState("");
   const [tipo, setTipo] = useState<string | null>(cliente.tipo);
   const [productos, setProductos] = useState<PedidoEditable>({ medio_pago: "transferencia", lineas: [] });
   const [guardando, setGuardando] = useState(false);
@@ -48,6 +50,7 @@ function Campos({ cliente }: { cliente: FichaContacto }) {
   return (
     <form
       className="formulario"
+      onChange={(e) => { const campo = e.target as unknown as HTMLSelectElement; if (campo.name === "entrega") setEntrega(campo.value); }}
       onSubmit={async (e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
@@ -64,29 +67,21 @@ function Campos({ cliente }: { cliente: FichaContacto }) {
         <b>{nombreDe(cliente)}</b>
         <button type="button" className="enlace" onClick={() => abrir({ nuevo: "pedido" })}>Cambiar cliente</button>
       </div>
-      <Elegir etiqueta="El pedido es" opciones={TIPOS} valor={tipo} onCambio={setTipo} />
-      <label>Tipo de pedido
-        <select name="categoria" defaultValue="pedido">{Object.entries(tiposDePedido()).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
+      <Elegir etiqueta={textos.etiqueta("tipo", "El pedido es") + (textos.obligatoria("tipo") ? " *" : "")} opciones={textos.opciones("tipo")} valor={tipo} onCambio={setTipo} />
+      <label>{textos.etiqueta("categoria")}
+        <select name="categoria" defaultValue="pedido">{Object.entries(tiposDePedido(undefined, textos.opciones("categoria"))).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
       </label>
       <div>
-        <h3>Productos <small className="opcional">Opcional</small></h3>
+        <h3>{textos.etiqueta("detalle")} <small className="opcional">Opcional</small></h3>
         <ProductosPedido valor={productos} onCambio={setProductos} />
       </div>
-      <label>Qué necesita<textarea name="resumen" rows={3} placeholder="Para algo a medida o cualquier aclaración" /></label>
-      <div className="fila">
-        <label>Fecha<input name="fecha_evento" type="date" /></label>
-        <label>Personas<input name="personas" inputMode="numeric" /></label>
-      </div>
-      <div className="fila">
-        <label>Entrega<select name="entrega" defaultValue="">{Object.entries(ENTREGAS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>
-        <label>Horario<input name="horario" maxLength={60} /></label>
-      </div>
-      <label>Dirección de envío<input name="direccion" maxLength={300} /></label>
-      <div className="fila">
-        <label>Total sin envío ($)<input name="total" inputMode="numeric" placeholder={suma ? suma.toLocaleString("es-AR") : ""} /><small>{suma ? "Vacío usa la suma de los productos" : ""}</small></label>
-        <label>Costo de envío ($)<input name="costo_envio" inputMode="numeric" /></label>
-      </div>
-      <CamposPropios objeto="pedido" />
+      <Campos
+        objeto="pedido" sin={["tipo", "categoria"]} elegidos={{ entrega }}
+        ajustes={{
+          resumen: { ejemplo: "Para algo a medida o cualquier aclaración" },
+          total: { ejemplo: suma ? suma.toLocaleString("es-AR") : "", ayuda: suma ? "Vacío usa la suma de los productos" : "", opcional: suma > 0 },
+        }}
+      />
       <button disabled={guardando} aria-busy={guardando}>Cargar pedido</button>
     </form>
   );

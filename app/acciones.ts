@@ -10,7 +10,8 @@ import { guardarContacto, importarContactos, leerArchivo, type Importacion } fro
 import { CATEGORIAS, NOMBRES, REPARTO, type Responsable } from "@/src/derivacion";
 import { anotar, borrarConsulta, borrarRubro, cambiarCliente, cambiarEstado, crearRubro, deshacerMovimiento, renombrarRubro, type SusProductos } from "@/src/panel";
 import { ESTADOS, type Estado } from "@/src/estados";
-import { archivarPropiedad, cambiarValor, crearPropiedad, editarPropiedad, NoValido, ordenarPropiedades, validarCarga } from "@/src/propiedades-base";
+import { archivarPropiedad, cambiarValor, crearPropiedad, delSistema, editarDelSistema, editarPropiedad, NoValido, ordenarPropiedades, restaurarDelSistema, validarCarga } from "@/src/propiedades-base";
+import { faltaCargar, ID_SISTEMA, noSeVacia } from "@/src/sistema";
 import { recibirPedidoWeb, type ResultadoWeb } from "@/src/pedido-web";
 import { avisos, base } from "@/src/servicios";
 import { ROLES, type Rol } from "@/src/permisos";
@@ -46,6 +47,15 @@ async function revisando<T>(accion: () => Promise<T>): Promise<{ error: string }
 const Propias = z.record(z.string().max(60), z.string().max(8000)).optional().catch(undefined);
 const propiasDe = (objeto: Objeto, datos: unknown) =>
   revisando(() => validarCarga(base(), objeto, Propias.parse((datos as { propiedades?: unknown } | null)?.propiedades)));
+/** Lo que un administrador volvió obligatorio entre los datos que vienen con la app. Solo para la carga a mano. */
+const exigir = async (objeto: Objeto, datos: Record<string, unknown>): Promise<string | undefined> => {
+  const falta = faltaCargar(await delSistema(base(), objeto), datos);
+  return falta && `"${falta.etiqueta}" es obligatorio.`;
+};
+const alVaciar = async (objeto: Objeto, campo: string, valor: unknown): Promise<string | undefined> => {
+  const p = noSeVacia(await delSistema(base(), objeto), campo, valor);
+  return p && `"${p.etiqueta}" es obligatorio.`;
+};
 const repetido = (e: unknown) => (e as { code?: string }).code === "23505";
 
 export async function entrar(_: Aviso, f: FormData): Promise<Aviso> {
@@ -143,6 +153,8 @@ export async function crearContacto(datos: unknown): Promise<Respuesta<{ id: str
   // Lo obligatorio es para quien carga a mano. Lo que entra solo se guarda con lo que traiga.
   const r = Contacto.partial().required({ nombre: true, telefono: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
+  const falta = await exigir("cliente", r.data);
+  if (falta) return { error: falta };
   const limpio = Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, v ?? undefined]));
   const propias = await propiasDe("cliente", datos);
   if (propias.error !== undefined) return propias;
@@ -156,6 +168,8 @@ export async function cambiarContacto(contacto: string, campo: string, valor: st
   if (usuario.error !== undefined) return usuario;
   const r = campoDe(Contacto, campo, valor);
   if ("error" in r) return { error: r.error! };
+  const falta = await alVaciar("cliente", campo, r.valor);
+  if (falta) return { error: falta };
   try {
     await cambiar(base(), "contactos", "id = $1", `${campo} = $2`, [id.parse(contacto), r.valor], desdeElPanel(usuario));
   } catch (e) {
@@ -266,6 +280,8 @@ export async function crearPedido(datos: unknown): Promise<Respuesta<{ id: strin
   const pedido = armarPedido(productos);
   if (!d.resumen && !pedido) return { error: "Elegí algún producto o escribí qué necesita." };
   if (pedido && pedido.total > TOPE) return { error: MUY_ALTO };
+  const falta = await exigir("pedido", { ...d, total: total ?? pedido?.total });
+  if (falta) return { error: falta };
   const propias = await propiasDe("pedido", datos);
   if (propias.error !== undefined) return propias;
   const nuevo = await crearConsulta(base(), {
@@ -280,6 +296,8 @@ export async function cambiarConsulta(consulta: string, campo: string, valor: st
   if (usuario.error !== undefined) return usuario;
   const r = campoDe(Consulta, campo, valor);
   if ("error" in r) return { error: r.error! };
+  const falta = await alVaciar("pedido", campo, r.valor);
+  if (falta) return { error: falta };
   await cambiar(base(), "consultas", "id = $1", `${campo} = $2, actualizado = now()`, [id.parse(consulta), r.valor], desdeElPanel(usuario));
   refrescar();
   return {};
@@ -331,6 +349,8 @@ export async function crearProducto(datos: unknown): Promise<Respuesta<{ id: str
   if (usuario.error !== undefined) return usuario;
   const r = Producto.omit({ activo: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
+  const falta = await exigir("producto", r.data);
+  if (falta) return { error: falta };
   const propias = await propiasDe("producto", datos);
   if (propias.error !== undefined) return propias;
   const d = r.data;
@@ -354,6 +374,8 @@ export async function cambiarProducto(producto: string, campo: string, valor: st
   if (usuario.error !== undefined) return usuario;
   const r = campoDe(Producto, campo, valor);
   if ("error" in r) return { error: r.error! };
+  const falta = await alVaciar("producto", campo, r.valor);
+  if (falta) return { error: falta };
   try {
     await cambiar(base(), "productos", "id = $1", `${campo} = $2`, [idProducto.parse(producto), r.valor], desdeElPanel(usuario));
   } catch (e) {
@@ -444,6 +466,18 @@ export async function cambiarPropiedad(propiedad: string, datos: unknown): Promi
   return {};
 }
 
+/** Las que vienen con la app. `datos` en null las deja como vinieron. */
+export async function cambiarDelSistema(objeto: Objeto, propiedad: string, datos: unknown): Promise<Respuesta> {
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
+  const cual = objetoValido.parse(objeto);
+  const nombre = z.string().startsWith(ID_SISTEMA).max(80).parse(propiedad).slice(ID_SISTEMA.length);
+  const r = await revisando(async () => { await (datos === null ? restaurarDelSistema(base(), cual, nombre) : editarDelSistema(base(), cual, nombre, datos)); });
+  if (r.error !== undefined) return r;
+  refrescar();
+  return {};
+}
+
 export async function archivar(propiedad: string, archivada: boolean): Promise<Respuesta> {
   const usuario = await exigirPermiso("ajustes");
   if (usuario.error !== undefined) return usuario;
@@ -455,7 +489,7 @@ export async function archivar(propiedad: string, archivada: boolean): Promise<R
 export async function ordenar(objeto: Objeto, ids: string[]): Promise<Respuesta> {
   const usuario = await exigirPermiso("ajustes");
   if (usuario.error !== undefined) return usuario;
-  await ordenarPropiedades(base(), objetoValido.parse(objeto), z.array(id).max(1000).parse(ids));
+  await ordenarPropiedades(base(), objetoValido.parse(objeto), z.array(z.string().max(80)).max(1000).parse(ids));
   refrescar();
   return {};
 }
