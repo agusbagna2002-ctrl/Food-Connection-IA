@@ -6,7 +6,9 @@ import { type Categoria, CATEGORIAS, destino, enlace, ETIQUETAS, NOMBRES } from 
 import { responder, type Turno } from "./ia";
 import type { WhatsApp } from "./whatsapp";
 
-export type Servicios = { db: base.Base; claude: Anthropic; whatsapp: WhatsApp; negocio: Negocio };
+/** Lo que el cliente no ve: Claude falló o un control frenó la respuesta. */
+export type Suceso = { tipo: "fallo"; error: unknown } | { tipo: "freno"; texto: string };
+export type Servicios = { db: base.Base; claude: Anthropic; whatsapp: WhatsApp; negocio: Negocio; /** Para el chat de prueba. */ anotar?(s: Suceso): void };
 
 const PAUSA_HORAS = 12;
 const TOPE_DIARIO = 40; // respuestas de la IA por contacto: cuida el gasto
@@ -52,12 +54,14 @@ async function contestar(s: Servicios, contactoId: string, texto: string): Promi
     turno = await responder(s.claude, s.db, s.negocio, await base.historial(s.db, contactoId), contacto.cargados);
   } catch (error) {
     console.error("Falló la IA", { contactoId, error });
+    s.anotar?.({ tipo: "fallo", error });
     return derivar(s, contacto, "otro", texto, "Perdón, tuve un problema para responderte. Te paso con una persona del equipo.");
   }
 
   const inventados = montosInventados(turno.texto, turno.montosPermitidos);
   if (inventados.length || pareceConfirmarPago(turno.texto)) {
     console.error("Respuesta frenada", { contactoId, inventados });
+    s.anotar?.({ tipo: "freno", texto: turno.texto });
     return derivar(s, contacto, turno.derivar?.categoria ?? (inventados.length ? "pedido" : "comprobante_o_pago"),
       turno.derivar?.resumen ?? texto, "Eso prefiero que te lo confirme una persona del equipo.");
   }

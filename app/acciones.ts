@@ -13,7 +13,8 @@ import { ESTADOS, type Estado } from "@/src/estados";
 import { archivarPropiedad, cambiarValor, crearPropiedad, delSistema, editarDelSistema, editarPropiedad, NoValido, ordenarPropiedades, restaurarDelSistema, validarCarga } from "@/src/propiedades-base";
 import { faltaCargar, ID_SISTEMA, noSeVacia } from "@/src/sistema";
 import { recibirPedidoWeb, type ResultadoWeb } from "@/src/pedido-web";
-import { avisos, base } from "@/src/servicios";
+import { EstadoPrueba, FalloPrueba, negocioDePrueba, probar, type TurnoDePrueba } from "@/src/prueba";
+import { avisos, base, claude } from "@/src/servicios";
 import { ROLES, type Rol } from "@/src/permisos";
 import { COOKIE, exigirPermiso, opcionesCookie } from "@/src/sesion";
 import { normalizarCuit, normalizarDni } from "@/src/documentos";
@@ -492,6 +493,22 @@ export async function ordenar(objeto: Objeto, ids: string[]): Promise<Respuesta>
   await ordenarPropiedades(base(), objetoValido.parse(objeto), z.array(z.string().max(80)).max(1000).parse(ids));
   refrescar();
   return {};
+}
+
+// ---- Chat de prueba con la IA ----
+
+export async function probarConi(texto: string, previo?: unknown): Promise<Respuesta<TurnoDePrueba>> {
+  const usuario = await exigirPermiso("ajustes");
+  if (usuario.error !== undefined) return usuario;
+  if (!process.env.ANTHROPIC_API_KEY) return { error: "Falta la clave de Claude. Recargá la página para ver los pasos." };
+  const r = z.object({ texto: z.string().trim().min(1, "Escribí un mensaje.").max(2000), previo: EstadoPrueba.optional() }).safeParse({ texto, previo });
+  if (!r.success) return { error: "No se pudo seguir esta charla. Empezá de nuevo." };
+  try {
+    return await base().aparte((conexion) => probar(conexion, claude(), negocioDePrueba().negocio, r.data.texto, r.data.previo));
+  } catch (e) {
+    if (e instanceof FalloPrueba) return { error: e.message };
+    throw e;
+  }
 }
 
 // ---- Página pública de pedidos ----

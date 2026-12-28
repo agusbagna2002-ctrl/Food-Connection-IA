@@ -34,6 +34,7 @@ import { leerEntorno, leerNegocio } from "../src/config";
 import { mencionaAlergia, montos, pareceConfirmarPago } from "../src/controles";
 import { cotizar } from "../src/cotizador";
 import { recibir, verificar } from "../src/webhook";
+import { FalloPrueba, negocioDePrueba, probar, type EstadoPrueba } from "../src/prueba";
 import { crearWhatsApp } from "../src/whatsapp";
 
 const entorno = leerEntorno({
@@ -861,7 +862,7 @@ test("permisos: cada acción del panel controla el suyo antes de hacer nada", as
   expect(Object.keys(control).filter((n) => !control[n]).sort()).toEqual([...PUBLICAS].sort());
   const con = (p: Permiso) => Object.keys(control).filter((n) => control[n] === p).sort();
   expect(con("borrar")).toEqual(["borrarContacto", "borrarPedido", "borrarProducto", "eliminarRubro"]);
-  expect(con("ajustes")).toEqual(["agregarPersona", "agregarPropiedad", "archivar", "cambiarDelSistema", "cambiarPermiso", "cambiarPropiedad", "ordenar", "quitarPersona"]);
+  expect(con("ajustes")).toEqual(["agregarPersona", "agregarPropiedad", "archivar", "cambiarDelSistema", "cambiarPermiso", "cambiarPropiedad", "ordenar", "probarConi", "quitarPersona"]);
 });
 
 test("nadie escribe en pedidos, clientes o productos sin dejar registro", async () => {
@@ -1020,4 +1021,53 @@ test("períodos: se leen de la dirección y se comparan con los mismos días ant
   expect(p("periodo=toString")).toMatchObject({ clave: "mes" });
   expect(periodoAnterior(p(""))).toEqual({ desde: "2026-11-03", hasta: "2026-11-30" });
   expect(diferencia({ total: null, detalle: [] } as never)).toBe(0);
+});
+
+/** Todo lo que hay en la base, para ver que una prueba no deja nada. */
+const foto = async () => Object.fromEntries(await Promise.all(["contactos", "mensajes", "consultas", "presupuestos", "actividad", "cambios", "productos"].map(async (t) => [t, await filas(t)])));
+async function probando(texto: string, previo?: EstadoPrueba, env: Record<string, string> = telefonos) {
+  const conexion = await pool?.connect();
+  try {
+    // El estado va y vuelve de la pantalla como JSON.
+    return JSON.parse(JSON.stringify(await probar((conexion ?? db) as Base, claude, negocioDePrueba(env).negocio, texto, previo))) as Awaited<ReturnType<typeof probar>>;
+  } finally { conexion?.release(); }
+}
+
+test("chat de prueba: sigue la charla con las reglas de WhatsApp y no guarda ni manda nada", async () => {
+  await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual");
+  const antes = await foto();
+  guion = [usar("ver_catalogo", {}), usar("calcular_presupuesto", { items: [{ id: "promo-2", cantidad: 1 }], medio_pago: "transferencia" }), usar("guardar_datos", { nombre: "Eva", email: "eva@x.com" }), texto("Son *$230.000* por transferencia, estimado.")];
+  const uno = await probando("¡Hola! Vengo de Instagram. Quiero el pack de pernil");
+  expect(uno.estado).toMatchObject({ contactos: [{ nombre: "Eva", email: "eva@x.com", fuente: "Instagram" }], mensajes: [{ rol: "cliente" }, { rol: "ia" }], presupuestos: [{ total: 230000 }], consultas: [] });
+  guion = [usar("derivar", { categoria: "pedido", resumen: "Pack de pernil", fecha_evento: "2027-01-20", entrega: "retiro" }), texto("¡Listo! Te paso con el equipo.")];
+  const previos = pedidosAClaude.length;
+  const dos = await probando("Dale, lo quiero", uno.estado);
+  expect(pedidosAClaude[previos].messages.map((m: any) => m.role)).toEqual(["user", "assistant", "user"]);
+  expect(pedidosAClaude[previos].system[1].text).toContain("nombre, mail");
+  expect(dos.estado.consultas).toMatchObject([{ categoria: "pedido", responsable: "luca", total: 230000, estado: "presupuestada", fecha_evento: "2027-01-20" }]);
+  expect(dos.estado.mensajes.at(-1)!.texto).toContain("wa.me/5491100000002");
+  const llamadas = pedidosAClaude.length;
+  const tres = await probando("¿Hola?", dos.estado);
+  expect(tres.estado.mensajes.at(-1)!.texto).toContain("ya la tiene Luca"); // en pausa, como en WhatsApp
+  expect(pedidosAClaude).toHaveLength(llamadas);
+  expect(enviados).toEqual([]);
+  expect(await foto()).toEqual(antes);
+});
+
+test("chat de prueba: muestra lo que frenó un control y por qué no contesta Claude", async () => {
+  const antes = await foto();
+  guion = [texto("Te lo dejo en $99.000")];
+  const r = await probando("precio?");
+  expect(r.frenada).toBe("Te lo dejo en $99.000");
+  expect(r.estado.mensajes.at(-1)!.texto).not.toContain("99.000");
+  await expect(probando("hola")).rejects.toBeInstanceOf(FalloPrueba);
+  const alergia = await probando("Tienen algo sin TACC?", undefined, {});
+  expect(alergia.estado.consultas).toMatchObject([{ categoria: "alergia_o_celiaquia" }]);
+  // Un estado armado a mano no puede tocar a un cliente de verdad.
+  const ana = (await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual")).id;
+  const contacto = { ...r.estado.contactos[0], id: Number(ana) };
+  await expect(probando("hola", { ...r.estado, contactos: [contacto] })).rejects.toThrow();
+  expect((await filas("contactos")).map((c) => c.nombre)).toEqual(["Ana"]);
+  expect((await foto()).mensajes).toEqual(antes.mensajes);
+  expect([negocioDePrueba({}).deEjemplo, negocioDePrueba(telefonos).deEjemplo]).toEqual([true, false]);
 });

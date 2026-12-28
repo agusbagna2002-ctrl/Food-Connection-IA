@@ -178,6 +178,38 @@ form.nota { display: grid; gap: 8px; justify-items: end; margin-bottom: 16px; }
 .lateral .charla p { background: var(--gris); border-radius: 8px; padding: 8px 16px; }
 .lateral .charla p.ia { background: var(--suave); }
 
+/* Chat de prueba con la IA */
+.coni { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
+.chat { display: flex; flex-direction: column; height: max(400px, calc(100dvh - 336px)); border: 1px solid var(--linea); border-radius: 8px; }
+.globos { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px; display: flex; flex-direction: column; gap: 8px; background: var(--gris); border-radius: 8px 8px 0 0; }
+.globos > .nada { margin: auto; }
+.globos > .nada .botones { justify-content: center; }
+.globos > :is(.cliente, .ia) { max-width: min(80%, 560px); animation: globo 200ms ease-out; }
+.globos > .cliente { align-self: flex-end; }
+.globos > .ia { align-self: flex-start; }
+.globos > :is(.cliente, .ia) > p { margin: 0; padding: 8px 16px; border-radius: 8px; background: var(--papel); box-shadow: 0 0 0 1px var(--linea); white-space: pre-wrap; overflow-wrap: anywhere; }
+.globos > .cliente > p { background: var(--suave); box-shadow: none; }
+.globos details { margin-top: 8px; padding: 8px 16px; font-size: 13px; border-radius: 8px; background: var(--papel); box-shadow: 0 0 0 1px var(--rojo); }
+.globos summary { cursor: pointer; font-weight: 500; color: var(--rojo); }
+.globos blockquote { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@keyframes globo { from { transform: translateY(8px); opacity: 0; } }
+.globos .escribiendo { display: flex; gap: 4px; align-items: center; min-height: 40px; }
+.escribiendo i { width: 8px; height: 8px; border-radius: 8px; background: var(--tenue); animation: late 1s ease-out infinite alternate; }
+.escribiendo i:nth-child(2) { animation-delay: 200ms; }
+.escribiendo i:nth-child(3) { animation-delay: 400ms; }
+@keyframes late { from { opacity: .2; } }
+.chat form { display: flex; gap: 8px; align-items: flex-end; padding: 16px; margin: 0; }
+.chat textarea { field-sizing: content; max-height: 160px; resize: none; }
+.coni > aside h3 { font-size: 15px; line-height: 24px; margin: 0 0 8px; }
+.coni > aside dl { margin: 0 0 16px; font-size: 14px; }
+.coni > aside dt { color: var(--tenue); font-size: 13px; }
+.coni > aside dd { margin: 0 0 8px; overflow-wrap: anywhere; }
+.tarjeta-prueba { padding: 16px; margin-bottom: 16px; border-radius: 8px; box-shadow: 0 0 0 1px var(--linea); font-size: 14px; overflow-wrap: anywhere; }
+.tarjeta-prueba ul { margin: 0 0 8px; padding-left: 16px; }
+.tarjeta-prueba dl:last-child { margin: 0; }
+.pasos { margin: 0 0 16px; padding-left: 24px; max-width: 720px; }
+.pasos li { margin-bottom: 8px; }
+
 /* Preguntas y avisos */
 .pregunta { border: 0; border-radius: 16px; padding: 24px; width: min(92vw, 432px); color: inherit; box-shadow: 0 16px 64px rgb(46 31 34 / .32); }
 .pregunta[open] { animation: sube 200ms ease-out; }
@@ -346,7 +378,7 @@ main:has(> .pantalla:not(.pedidos)) { max-width: none; padding: 16px 24px 48px; 
 main > .esqueleto i:last-child { height: 240px; }
 
 @media (max-width: 900px) {
-  .operacion { grid-template-columns: minmax(0, 1fr); }
+  .operacion, .coni { grid-template-columns: minmax(0, 1fr); }
   .barra { height: auto; flex-wrap: wrap; padding: 8px 16px; gap: 8px; }
   .barra nav { overflow-x: auto; order: 3; flex: 1 0 100%; }
   .barra nav a { padding: 8px; }

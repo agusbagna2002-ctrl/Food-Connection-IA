@@ -40,7 +40,7 @@ Las ramas `claude/**` no generan vista previa (`vercel.json`), porque las vistas
 4. Para que el equipo reciba un aviso por cada consulta, crear una plantilla de utilidad en español de Argentina con cuatro variables: tipo, nombre, teléfono y detalle. Su nombre va en `WHATSAPP_PLANTILLA_AVISO`. Sin plantilla no hay aviso, pero la consulta queda en el tablero y el cliente recibe el enlace igual.
 5. Antes de salir, pasar a un token permanente y cargar un medio de pago en Meta. Sin medio de pago, Meta deja de entregar mensajes después de los 1.000 gratis del mes.
 
-Para probar a la IA sin WhatsApp: `npm run chat` (necesita `ANTHROPIC_API_KEY` y `TELEFONO_ADMINISTRACION`).
+Para probar a la IA sin WhatsApp: en el panel, Ajustes, Probar a Coni (solo administradores, necesita `ANTHROPIC_API_KEY`). Corre el mismo código que WhatsApp en una transacción que siempre se deshace, así que no guarda ni manda nada. En la compu: `npm run chat` (necesita `ANTHROPIC_API_KEY` y `TELEFONO_ADMINISTRACION`).
 
 ## Saber de dónde viene cada chat
 

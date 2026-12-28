@@ -28,7 +28,7 @@ export function Tuerca() {
   );
 }
 
-const AJUSTES = [["/ajustes/propiedades", "Propiedades"], ["/ajustes/usuarios", "Usuarios"]] as const;
+const AJUSTES = [["/ajustes/propiedades", "Propiedades"], ["/ajustes/coni", "Probar a Coni"], ["/ajustes/usuarios", "Usuarios"]] as const;
 export function SolapasAjustes() {
   const ruta = usePathname();
   return <nav className="solapas" aria-label="Ajustes">{AJUSTES.map(([p, nombre]) => <Link key={p} href={p} aria-current={ruta === p ? "page" : undefined}>{nombre}</Link>)}</nav>;
