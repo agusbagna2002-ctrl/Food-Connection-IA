@@ -12,5 +12,5 @@ export const ORIGENES: Record<string, string> = { manual: "Cargado a mano", plan
 export const TIPOS: Record<string, string> = { particular: "Particular", empresa: "Empresa" };
 export { plano } from "@/src/texto";
 export const enWhatsApp = (t: string) => `https://wa.me/${t}`;
-export const nombreDe = (c: { nombre: string | null; nombre_whatsapp: string | null; telefono: string | null; email: string | null }) =>
-  c.nombre || c.nombre_whatsapp || telefonoLegible(c.telefono) || c.email || "Sin nombre";
+export const nombreDe = (c: { nombre: string | null; apellido: string | null; nombre_whatsapp: string | null; telefono: string | null; email: string | null }) =>
+  [c.nombre, c.apellido].filter(Boolean).join(" ") || c.nombre_whatsapp || telefonoLegible(c.telefono) || c.email || "Sin nombre";

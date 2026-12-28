@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { deshacer, moverConsulta, type Respuesta } from "@/app/acciones";
 import { ESTADOS, type Estado } from "@/src/estados";
 
-type Destino = { pedido?: string; cliente?: string; nuevo?: "pedido" | "cliente"; para?: string; asociar?: string; luego?: "pedido" };
-type Pregunta = { titulo: string; texto: string; boton: string; /** Corre con el diálogo abierto: se cierra recién cuando el servidor confirmó. */ accion(): Promise<boolean> };
+type Destino = { pedido?: string; cliente?: string; producto?: string; rubro?: string; nuevo?: "pedido" | "cliente" | "producto" | "persona"; para?: string; asociar?: string; luego?: "pedido" };
+type Pregunta = { titulo: string; texto: string; boton: string; /** Corre con el diálogo abierto: se cierra recién cuando el servidor confirmó. */ accion(elegido: string): Promise<boolean>;
+  /** Algo que hay que elegir antes de aceptar. */ elegir?: { etiqueta: string; opciones: Record<string, string> };
+};
 type Aviso = { texto: string; error?: boolean; deshacer?: () => void };
 type Panel = {
   /** Abre algo en el panel lateral, sin salir de la página. */
@@ -26,7 +28,7 @@ type Panel = {
 const Contexto = createContext<Panel | null>(null);
 export const usePanel = () => useContext(Contexto)!;
 
-const CLAVES = ["pedido", "cliente", "nuevo", "para", "asociar", "luego"];
+const CLAVES = ["pedido", "cliente", "nuevo", "para", "asociar", "luego", "producto", "rubro"];
 const VENDIDO: Estado[] = ["confirmada", "entregada"];
 
 export function rutaDe(d: Destino, actual = ""): string {
@@ -41,6 +43,7 @@ export function ProveedorPanel({ children }: { children: ReactNode }) {
   const [version, setVersion] = useState(0);
   const [aviso, setAviso] = useState<Aviso>();
   const [pregunta, setPregunta] = useState<Pregunta>();
+  const [elegido, setElegido] = useState("");
   const [esperando, setEsperando] = useState(false);
   const dialogo = useRef<HTMLDialogElement>(null);
 
@@ -49,7 +52,7 @@ export function ProveedorPanel({ children }: { children: ReactNode }) {
     const t = setTimeout(() => setAviso(undefined), aviso.deshacer ? 8000 : 5000);
     return () => clearTimeout(t);
   }, [aviso]);
-  useEffect(() => { if (pregunta) dialogo.current?.showModal(); }, [pregunta]);
+  useEffect(() => { setElegido(""); if (pregunta) dialogo.current?.showModal(); }, [pregunta]);
 
   // Lo que entra por WhatsApp o por la web aparece solo.
   useEffect(() => {
@@ -68,7 +71,7 @@ export function ProveedorPanel({ children }: { children: ReactNode }) {
   const cerrarPregunta = () => { dialogo.current?.close(); setPregunta(undefined); };
   async function aceptar() {
     setEsperando(true);
-    const listo = await pregunta!.accion();
+    const listo = await pregunta!.accion(elegido);
     setEsperando(false);
     if (listo) cerrarPregunta();
   }
@@ -116,9 +119,17 @@ export function ProveedorPanel({ children }: { children: ReactNode }) {
           <>
             <h2>{pregunta.titulo}</h2>
             <p>{pregunta.texto}</p>
+            {pregunta.elegir && (
+              <label>{pregunta.elegir.etiqueta}
+                <select value={elegido} disabled={esperando} onChange={(e) => setElegido(e.target.value)}>
+                  <option value="" disabled>Elegir</option>
+                  {Object.entries(pregunta.elegir.opciones).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+                </select>
+              </label>
+            )}
             <div className="botones">
               <button className="secundario" autoFocus disabled={esperando} onClick={cerrarPregunta}>Cancelar</button>
-              <button disabled={esperando} aria-busy={esperando} onClick={() => void aceptar()}>{pregunta.boton}</button>
+              <button disabled={esperando || Boolean(pregunta.elegir && !elegido)} aria-busy={esperando} onClick={() => void aceptar()}>{pregunta.boton}</button>
             </div>
           </>
         )}

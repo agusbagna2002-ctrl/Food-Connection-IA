@@ -1,6 +1,6 @@
 export default function Cargando() {
   return (
-    <div className="pedidos" aria-label="Cargando pedidos" role="status">
+    <div className="pantalla pedidos" aria-label="Cargando pedidos" role="status">
       <div className="titulo"><h1>Pedidos</h1></div>
       <div className="herramientas esqueleto"><i /></div>
       <div className="tablero">

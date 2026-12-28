@@ -1,9 +1,9 @@
 "use client";
 
 import { startTransition, useActionState, type ReactNode } from "react";
-import { agregarPersona, entrar, guardarProducto, importar, preparar, type Aviso } from "@/app/acciones";
+import { entrar, importar, preparar, type Aviso } from "@/app/acciones";
 
-const ACCIONES = { entrar, preparar, agregarPersona, guardarProducto };
+const ACCIONES = { entrar, preparar };
 
 export function Formulario({ accion, boton, children }: { accion: keyof typeof ACCIONES; boton: string; children: ReactNode }) {
   const [aviso, enviar, enviando] = useActionState<Aviso, FormData>(ACCIONES[accion], undefined);

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { asociarCliente, borrarPedido, cambiarConsulta, guardarProductosDelPedido } from "@/app/acciones";
-import { ETIQUETAS, NOMBRES } from "@/src/derivacion";
+import { ETIQUETAS, NOMBRES, tiposDePedido } from "@/src/derivacion";
 import { ESTADOS, type Estado } from "@/src/estados";
 import type { Consulta } from "@/src/panel";
 import { BuscarCliente } from "./buscar-cliente";
@@ -82,7 +82,7 @@ export function FichaPedido({ id }: { id: string }) {
           <Dato etiqueta="Total sin envío ($)" tipo="numero" valor={c.total} guardar={guardar("total")} />
           <Dato etiqueta="Costo de envío ($)" tipo="numero" valor={c.costo_envio} guardar={guardar("costo_envio")} />
           <Dato etiqueta="Particular o empresa" opciones={CON_VACIO} valor={c.tipo} guardar={guardar("tipo")} />
-          <Dato etiqueta="Tipo de pedido" opciones={ETIQUETAS} valor={c.categoria} guardar={guardar("categoria")} />
+          <Dato etiqueta="Tipo de pedido" opciones={tiposDePedido(c.categoria)} valor={c.categoria} guardar={guardar("categoria")} />
           <Dato etiqueta="Fecha" tipo="fecha" valor={c.fecha_evento} guardar={guardar("fecha_evento")} />
           <Dato etiqueta="Personas" tipo="numero" valor={c.personas} guardar={guardar("personas")} />
           <Dato etiqueta="Entrega" opciones={ENTREGAS} valor={c.entrega} guardar={guardar("entrega")} />

@@ -10,7 +10,7 @@ export type Consulta = {
   entrega: Entrega | null; horario: string | null; direccion: string | null; costo_envio: number | null;
   origen: string; estado: Estado; creado: Date; confirmado_por: string | null; confirmado_en: Date | null;
 };
-const NOMBRE = "coalesce(c.nombre, c.nombre_whatsapp, c.telefono, c.email, 'Sin nombre')";
+const NOMBRE = "coalesce(nullif(concat_ws(' ', c.nombre, c.apellido), ''), c.nombre_whatsapp, c.telefono, c.email, 'Sin nombre')";
 const CONSULTA = `select q.id::text, q.contacto_id::text, ${NOMBRE} as contacto, c.telefono, c.email, q.categoria, q.responsable, q.resumen, coalesce(q.tipo, c.tipo) as tipo, c.empresa,
   q.fecha_evento::text as fecha_evento, q.personas, q.medio_pago, q.detalle, q.total, q.entrega, q.horario, q.direccion, q.costo_envio, q.origen, q.estado, q.creado, q.confirmado_por, q.confirmado_en
   from consultas q join contactos c on c.id = q.contacto_id`;
@@ -87,26 +87,30 @@ export const historia = async (db: Base, contacto: string): Promise<Hecho[]> =>
      ) h order by creado desc, clave limit 200`, [contacto])).rows;
 
 export type FichaContacto = {
-  id: string; nombre: string | null; nombre_whatsapp: string | null; telefono: string | null; email: string | null; empresa: string | null;
+  id: string; nombre: string | null; apellido: string | null; dni: string | null; cuit: string | null; fuente: string | null; nombre_whatsapp: string | null; telefono: string | null; email: string | null; empresa: string | null;
   notas: string | null; tipo: Tipo | null; origen: string; creado: Date; pausado: boolean;
 };
 export const verFicha = async (db: Base, id: string): Promise<FichaContacto | undefined> =>
   (await db.query<FichaContacto>(
-    `select id::text, nombre, nombre_whatsapp, telefono, email, empresa, notas, tipo, origen, creado, coalesce(pausado_hasta > now(), false) as pausado
+    `select id::text, nombre, apellido, dni, cuit, fuente, nombre_whatsapp, telefono, email, empresa, notas, tipo, origen, creado, coalesce(pausado_hasta > now(), false) as pausado
      from contactos where id = $1`, [id])).rows[0];
 
-export type FilaContacto = { id: string; nombre: string; tipo: Tipo | null; telefono: string | null; email: string | null; empresa: string | null; origen: string; consultas: number; comprado: number };
+export type FilaContacto = { id: string; nombre: string; tipo: Tipo | null; telefono: string | null; email: string | null; empresa: string | null; origen: string; fuente: string | null; consultas: number; comprado: number };
 export const POR_PAGINA = 50;
 export const buscarContactos = async (db: Base, texto: string, origen: string, pagina: number, tipo = ""): Promise<FilaContacto[]> =>
   (await db.query<FilaContacto>(
-    `select c.id::text, ${NOMBRE} as nombre, c.telefono, c.email, c.empresa, c.tipo, c.origen, count(q.id)::int as consultas,
+    `select c.id::text, ${NOMBRE} as nombre, c.telefono, c.email, c.empresa, c.tipo, c.origen, c.fuente, count(q.id)::int as consultas,
        coalesce(sum(q.total) filter (where q.estado in ('confirmada', 'entregada')), 0)::float8 as comprado
      from contactos c left join consultas q on q.contacto_id = c.id
-     where ($1 = '' or lower(translate(concat_ws(' ', c.nombre, c.nombre_whatsapp, c.telefono, c.email, c.empresa), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')) like '%' || $1 || '%'
-            or ($2 <> '' and c.telefono like '%' || $2 || '%'))
-       and ($3 = '' or c.origen = $3) and ($5 = '' or c.tipo = $5)
+     where ($1 = '' or lower(translate(concat_ws(' ', c.nombre, c.apellido, c.nombre_whatsapp, c.telefono, c.email, c.empresa), 'áéíóúüñÁÉÍÓÚÜÑ', 'aeiouunaeiouun')) like '%' || $1 || '%'
+            or ($2 <> '' and concat_ws(' ', c.telefono, c.dni, c.cuit) like '%' || $2 || '%'))
+       and ($3 = '' or c.origen = $3 or lower(c.fuente) = lower($3)) and ($5 = '' or c.tipo = $5)
      group by c.id order by c.id desc limit ${POR_PAGINA + 1} offset $4::int`,
     [plano(texto).replace(/[\\%_]/g, "\\$&"), texto.replace(/\D/g, ""), origen, (pagina - 1) * POR_PAGINA, tipo])).rows;
+
+/** Los orígenes que ya cargó el equipo, para sugerirlos y filtrar. */
+export const fuentes = async (db: Base): Promise<string[]> =>
+  (await db.query<{ fuente: string }>("select min(fuente) as fuente from contactos where fuente <> '' group by lower(fuente) order by 1 limit 100")).rows.map((f) => f.fuente);
 
 export type Ventas = { mes: string; pedidos: number; vendido: number };
 /** Últimos 12 meses, según cuándo se confirmó. */
@@ -142,6 +146,29 @@ export type FilaProducto = {
   id: string; rubro: string; nombre: string; incluye: string | null; personas: number | null; unidad: string | null; lote: number | null;
   efectivo: number | null; transferencia: number | null; hasta: string | null; activo: boolean; orden: number;
 };
+const PRODUCTO = "select id, rubro, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo, orden from productos";
 export const todosLosProductos = async (db: Base): Promise<FilaProducto[]> =>
-  (await db.query<FilaProducto>(
-    "select id, rubro, nombre, incluye, personas, unidad, lote, efectivo, transferencia, hasta::text as hasta, activo, orden from productos order by activo desc, orden, nombre")).rows;
+  (await db.query<FilaProducto>(`${PRODUCTO} order by activo desc, orden, nombre`)).rows;
+export const verProducto = async (db: Base, id: string): Promise<FilaProducto | undefined> =>
+  (await db.query<FilaProducto>(`${PRODUCTO} where id = $1`, [id])).rows[0];
+
+export const rubros = async (db: Base): Promise<string[]> =>
+  (await db.query<{ nombre: string }>("select nombre from rubros order by orden, nombre")).rows.map((r) => r.nombre);
+
+/** Devuelve false si ya hay uno con ese nombre. */
+export const crearRubro = async (db: Base, nombre: string): Promise<boolean> =>
+  (await db.query(
+    "insert into rubros (nombre) select $1::text where not exists (select 1 from rubros where lower(nombre) = lower($1)) on conflict do nothing returning nombre", [nombre])).rows.length > 0;
+
+/** Los productos lo siguen solos. Devuelve false si ya hay otro con ese nombre. */
+export const renombrarRubro = async (db: Base, nombre: string, nuevo: string): Promise<boolean> =>
+  (await db.query(
+    "update rubros set nombre = $2 where nombre = $1 and not exists (select 1 from rubros where lower(nombre) = lower($2) and nombre <> $1) returning nombre", [nombre, nuevo])).rows.length > 0;
+
+/** Qué hacer con los productos de un rubro que se elimina. `null` si no tiene: si apareció alguno, la base no deja borrarlo. */
+export type SusProductos = { pasarA: string } | "eliminar" | null;
+export async function borrarRubro(db: Base, nombre: string, productos: SusProductos): Promise<void> {
+  if (productos === "eliminar") await db.query("delete from productos where rubro = $1", [nombre]);
+  else if (productos) await db.query("update productos set rubro = $2 where rubro = $1", [nombre, productos.pasarA]);
+  await db.query("delete from rubros where nombre = $1", [nombre]);
+}

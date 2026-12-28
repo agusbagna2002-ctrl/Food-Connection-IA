@@ -38,10 +38,7 @@ label > input, label > select, label > textarea { margin-top: 4px; font-weight: 
 
 .titulo { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 .titulo p { margin: 0; }
-.filtros { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-.filtros [aria-current] { font-weight: 700; color: var(--tinta); }
 .caja { background: var(--gris); border-radius: 16px; padding: 22px; margin-bottom: 16px; }
-.dos-columnas { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; }
 .angosto { max-width: 620px; margin: 0 auto; }
 .angosto h1 { margin-bottom: 16px; }
 
@@ -52,15 +49,7 @@ label > input, label > select, label > textarea { margin-top: 4px; font-weight: 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--linea); vertical-align: top; }
 th { font-size: .82rem; color: var(--tenue); }
-.lista { padding: 0; list-style: none; display: grid; gap: 8px; }
 .total { margin-top: 14px; font-size: 1.1rem; }
-.producto { padding: 14px 20px; margin-bottom: 8px; }
-.producto summary { cursor: pointer; }
-.producto summary > * { margin-right: 14px; }
-.producto summary em { color: var(--rojo); font-style: normal; font-size: .9rem; }
-.producto[open] summary { margin-bottom: 16px; }
-details summary { cursor: pointer; }
-details .formulario { margin-top: 14px; }
 
 .lateral .borrar { margin-top: 8px; }
 .pausa { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }

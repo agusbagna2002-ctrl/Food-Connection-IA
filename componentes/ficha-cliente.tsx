@@ -3,11 +3,13 @@
 import { useRef, useState } from "react";
 import { agregarNota, borrarContacto, cambiarContacto, pausar } from "@/app/acciones";
 import { ETIQUETAS } from "@/src/derivacion";
+import { cuitLegible, dniLegible } from "@/src/documentos";
 import { ESTADOS, type Estado } from "@/src/estados";
 import type { Consulta, FichaContacto, Hecho } from "@/src/panel";
 import { Dato } from "./dato";
 import { CON_VACIO } from "./ficha-pedido";
 import { dia, diaYHora, enWhatsApp, nombreDe, ORIGENES, pesos, telefonoLegible } from "./formato";
+import { FUENTES } from "./fuentes";
 import { usePanel } from "./panel";
 import { Espera, useTraer } from "./panel-lateral";
 
@@ -15,24 +17,28 @@ type Datos = { ficha: FichaContacto; pedidos: Consulta[]; hechos: Hecho[]; charl
 
 const tipoDe = (p: Consulta) => ETIQUETAS[p.categoria as keyof typeof ETIQUETAS] ?? p.categoria;
 
-export function FichaCliente({ id }: { id: string }) {
-  const { datos, falta } = useTraer<Datos>(`/api/panel/clientes/${id}`);
-  const { abrir, avisar, cerrar, hacer, preguntar } = usePanel();
-  const [vista, setVista] = useState<"actividad" | "charla">("actividad");
-  if (!datos) return <Espera falta={falta} />;
-  const { ficha: c, pedidos, hechos, charla } = datos;
-  const guardar = (campo: string) => (valor: string) => cambiarContacto(id, campo, valor);
-
-  const borrar = () => preguntar({
-    titulo: `¿Eliminar a ${nombreDe(c)}?`, boton: "Sí, eliminar todo",
-    texto: `Se borran también sus mensajes${pedidos.length ? ` y ${pedidos.length === 1 ? "su pedido" : `sus ${pedidos.length} pedidos`}, que salen de Ventas` : ""}. No se puede deshacer.`,
+export function useBorrarCliente() {
+  const { avisar, cerrar, hacer, preguntar } = usePanel();
+  return (c: { id: string; nombre: string; pedidos: number }, estabaAbierto = false) => preguntar({
+    titulo: `¿Eliminar a ${c.nombre}?`, boton: "Sí, eliminar cliente",
+    texto: `Estás por borrar este cliente con su historial y sus mensajes${c.pedidos ? `. También se ${c.pedidos === 1 ? "borra su pedido, que sale" : `borran sus ${c.pedidos} pedidos, que salen`} de Ventas` : ""}. No se puede deshacer.`,
     accion: async () => {
-      if (!(await hacer(() => borrarContacto(id)))) return false;
-      cerrar();
+      if (!(await hacer(() => borrarContacto(c.id)))) return false;
+      if (estabaAbierto) cerrar();
       avisar({ texto: "Cliente eliminado." });
       return true;
     },
   });
+}
+
+export function FichaCliente({ id }: { id: string }) {
+  const { datos, falta } = useTraer<Datos>(`/api/panel/clientes/${id}`);
+  const { abrir, hacer } = usePanel();
+  const borrar = useBorrarCliente();
+  const [vista, setVista] = useState<"actividad" | "charla">("actividad");
+  if (!datos) return <Espera falta={falta} />;
+  const { ficha: c, pedidos, hechos, charla } = datos;
+  const guardar = (campo: string) => (valor: string) => cambiarContacto(id, campo, valor);
 
   return (
     <>
@@ -49,11 +55,15 @@ export function FichaCliente({ id }: { id: string }) {
       <section>
         <h3>Datos</h3>
         <div className="datos">
-          <Dato etiqueta="Nombre" valor={c.nombre} vacio={c.nombre_whatsapp ?? "Agregar"} guardar={guardar("nombre")} />
-          <Dato etiqueta="Particular o empresa" opciones={CON_VACIO} valor={c.tipo} guardar={guardar("tipo")} />
-          <Dato etiqueta="Teléfono" tipo="tel" valor={telefonoLegible(c.telefono)} guardar={guardar("telefono")} />
+          <Dato etiqueta="Nombre" obligatorio valor={c.nombre} vacio={c.nombre_whatsapp ?? "Agregar"} guardar={guardar("nombre")} />
+          <Dato etiqueta="Apellido" valor={c.apellido} guardar={guardar("apellido")} />
+          <Dato etiqueta="Celular" obligatorio tipo="tel" valor={telefonoLegible(c.telefono)} guardar={guardar("telefono")} />
           <Dato etiqueta="Mail" tipo="email" valor={c.email} guardar={guardar("email")} />
-          <Dato etiqueta="Empresa" valor={c.empresa} guardar={guardar("empresa")} />
+          <Dato etiqueta="DNI" valor={dniLegible(c.dni)} guardar={guardar("dni")} />
+          <Dato etiqueta="Origen del contacto" sugerencias={FUENTES} valor={c.fuente} guardar={guardar("fuente")} />
+          <Dato etiqueta="Particular o empresa" opciones={CON_VACIO} valor={c.tipo} guardar={guardar("tipo")} />
+          {(c.tipo === "empresa" || c.empresa) && <Dato etiqueta="Empresa" valor={c.empresa} guardar={guardar("empresa")} />}
+          {(c.tipo === "empresa" || c.cuit) && <Dato etiqueta="CUIT/CUIL de la empresa" valor={cuitLegible(c.cuit)} guardar={guardar("cuit")} />}
         </div>
         <Dato etiqueta="Notas" tipo="largo" valor={c.notas} guardar={guardar("notas")} />
       </section>
@@ -96,7 +106,7 @@ export function FichaCliente({ id }: { id: string }) {
           </>
         )}
       </section>
-      <button className="enlace borrar" onClick={borrar}>Eliminar cliente</button>
+      <button className="enlace borrar" onClick={() => borrar({ id, nombre: nombreDe(c), pedidos: pedidos.length }, true)}>Eliminar cliente</button>
     </>
   );
 }

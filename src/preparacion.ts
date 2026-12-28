@@ -31,9 +31,11 @@ export async function queFalta(): Promise<Falta | undefined> {
 
 /** Se puede repetir: no borra nada ni pisa productos ya editados. */
 export async function crearTablas(db: Base): Promise<void> {
-  for (const archivo of ["001_tablas.sql", "002_catalogo_inicial.sql"]) {
-    await db.query(await readFile(join(process.cwd(), "sql", archivo), "utf8"));
-  }
+  const correr = async (archivo: string) => db.query(await readFile(join(process.cwd(), "sql", archivo), "utf8"));
+  await correr("001_tablas.sql");
+  // El catálogo inicial va solo la primera vez: después volverían los productos que el equipo eliminó.
+  const { rows } = await db.query("select 1 where to_regclass('rubros') is null and not exists (select 1 from productos)");
+  if (rows.length) await correr("002_catalogo_inicial.sql");
   await actualizarTablas(db);
 }
 

@@ -3,8 +3,8 @@
 Una sola app con cuatro partes:
 
 - **Pedidos y consultas:** tablero con todo lo que entra por WhatsApp, por la web o a mano. La IA arma el pedido, pero solo una persona lo confirma, después de ver el pago acreditado.
-- **Clientes:** se cargan a mano, desde una planilla o solos cuando escriben. Nadie se duplica: se reconoce por teléfono o mail.
-- **Productos:** de acá lee la IA. Un cambio de precio se usa en la respuesta siguiente.
+- **Clientes:** se cargan a mano (nombre y celular obligatorios), desde una planilla o solos cuando escriben, con los datos que traigan. Nadie se duplica: se reconoce por teléfono o mail.
+- **Productos:** de acá lee la IA. Se agregan, editan y eliminan productos y rubros. Un cambio de precio se usa en la respuesta siguiente.
 - **Ventas:** métricas de los pedidos confirmados.
 
 Los clientes piden desde el catálogo web o por WhatsApp; esta app recibe esos pedidos. Trae también una página propia para pedir (`/pedir`), que viene apagada y se prende con `PAGINA_PEDIDOS=si`.
@@ -23,7 +23,7 @@ Con el primer usuario creado, `/preparar` deja de funcionar y `CLAVE_INICIAL` se
 
 ### En la compu
 
-Copiar `.env.example` como `.env`, completar `DATABASE_URL` y correr `npm install`, `npm run db` (crea las tablas; se puede repetir, no borra nada ni pisa productos ya editados) y `npm run dev`. `npm run usuario -- mail@ejemplo.com "Nombre"` crea un usuario o le cambia la contraseña.
+Copiar `.env.example` como `.env`, completar `DATABASE_URL` y correr `npm install`, `npm run db` (crea las tablas; se puede repetir, no borra nada, no pisa productos editados ni trae de vuelta los eliminados) y `npm run dev`. `npm run usuario -- mail@ejemplo.com "Nombre"` crea un usuario o le cambia la contraseña.
 
 ### Al publicar una versión nueva
 

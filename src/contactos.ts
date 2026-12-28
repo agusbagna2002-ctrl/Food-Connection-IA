@@ -1,10 +1,11 @@
 import Papa from "papaparse";
 import { z } from "zod";
 import type { Base, Tipo } from "./base";
+import { normalizarCuit, normalizarDni } from "./documentos";
 import { normalizarTelefono } from "./telefono";
 
 export type DatosContacto = {
-  nombre?: string; telefono?: string; email?: string; empresa?: string; notas?: string; id_externo?: string; tipo?: Tipo;
+  nombre?: string; apellido?: string; dni?: string; cuit?: string; fuente?: string; telefono?: string; email?: string; empresa?: string; notas?: string; id_externo?: string; tipo?: Tipo;
 };
 
 /**
@@ -14,13 +15,17 @@ export type DatosContacto = {
 export async function guardarContacto(
   db: Base, d: DatosContacto, origen: "manual" | "planilla" | "formulario",
 ): Promise<{ id: string; nuevo: boolean }> {
-  const v = [d.nombre ?? null, d.telefono ?? null, d.email?.toLowerCase() ?? null, d.empresa ?? null, d.notas ?? null, d.id_externo ?? null, d.tipo ?? null];
+  const v = [d.nombre ?? null, d.telefono ?? null, d.email?.toLowerCase() ?? null, d.empresa ?? null, d.notas ?? null, d.id_externo ?? null, d.tipo ?? null,
+    d.apellido ?? null, d.dni ?? null, d.cuit ?? null, d.fuente ?? null];
   const { rows } = await db.query<{ id: string }>(
-    `insert into contactos (nombre, telefono, email, empresa, notas, id_externo, tipo, origen)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing returning id::text`, [...v, origen]);
+    `insert into contactos (nombre, telefono, email, empresa, notas, id_externo, tipo, apellido, dni, cuit, fuente, origen)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) on conflict do nothing returning id::text`, [...v, origen]);
   if (rows[0]) return { id: rows[0].id, nuevo: true };
   const existente = await db.query<{ id: string }>(
     `update contactos c set nombre = coalesce(nombre, $1), empresa = coalesce(empresa, $4), notas = coalesce(notas, $5), tipo = coalesce(tipo, $7),
+       dni = coalesce(dni, $9), cuit = coalesce(cuit, $10), fuente = coalesce(fuente, $11),
+       -- si el nombre cargado ya trae el apellido, no se repite
+       apellido = coalesce(apellido, case when strpos(lower(coalesce(nombre, '')), lower($8::text)) = 0 then $8 end),
        telefono = coalesce(telefono, case when not exists (select 1 from contactos where telefono = $2) then $2 end),
        email = coalesce(email, case when not exists (select 1 from contactos where email = $3) then $3 end),
        id_externo = coalesce(id_externo, case when not exists (select 1 from contactos where id_externo = $6) then $6 end)
@@ -37,6 +42,10 @@ const COLUMNAS: Record<CampoPlanilla, string[]> = {
   nombre: ["nombre", "nombre y apellido", "nombre completo", "cliente", "contacto", "name"],
   telefono: ["telefono", "celular", "whatsapp", "tel", "movil", "phone", "telefono/whatsapp"],
   email: ["email", "mail", "e-mail", "correo", "correo electronico"],
+  apellido: ["apellido", "apellidos", "last name"],
+  dni: ["dni", "documento"],
+  cuit: ["cuit", "cuil", "cuit/cuil"],
+  fuente: ["origen", "origen del contacto", "como nos conocio"],
   empresa: ["empresa", "compania", "razon social", "company"],
   notas: ["notas", "nota", "comentarios", "observaciones"],
   id_externo: ["id_externo", "id externo", "id"],
@@ -74,6 +83,7 @@ export async function importarContactos(db: Base, csv: string): Promise<Importac
     }
     const { nuevo } = await guardarContacto(db, {
       nombre: valor("nombre"), telefono: normalizado, email, empresa: valor("empresa"), notas: valor("notas"), id_externo: valor("id_externo"),
+      apellido: valor("apellido"), dni: normalizarDni(valor("dni") ?? ""), cuit: normalizarCuit(valor("cuit") ?? ""), fuente: valor("fuente"),
     }, "planilla");
     nuevo ? r.nuevos++ : r.completados++;
   }

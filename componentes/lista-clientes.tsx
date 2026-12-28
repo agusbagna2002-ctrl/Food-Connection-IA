@@ -3,13 +3,15 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { FilaContacto } from "@/src/panel";
+import { useBorrarCliente } from "./ficha-cliente";
 import { ORIGENES, pesos, telefonoLegible, TIPOS } from "./formato";
 import { usePanel } from "./panel";
 
 type Filtros = { q: string; origen: string; tipo: string; p: number };
 
-export function ListaClientes({ filas, hayMas, filtros }: { filas: FilaContacto[]; hayMas: boolean; filtros: Filtros }) {
+export function ListaClientes({ filas, hayMas, filtros, fuentes }: { filas: FilaContacto[]; hayMas: boolean; filtros: Filtros; fuentes: string[] }) {
   const { abrir } = usePanel();
+  const borrar = useBorrarCliente();
   const router = useRouter();
   const [buscando, buscar] = useTransition();
   const [texto, setTexto] = useState(filtros.q);
@@ -25,36 +27,41 @@ export function ListaClientes({ filas, hayMas, filtros }: { filas: FilaContacto[
     return () => clearTimeout(t);
   }, [texto]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const canales = Object.entries(ORIGENES);
+  const otras = fuentes.filter((f) => !canales.some(([v, n]) => [v, n.toLowerCase()].includes(f.toLowerCase())));
+  const filtra = Boolean(filtros.q || filtros.origen || filtros.tipo);
   return (
     <>
       <div className="herramientas">
-        <input type="search" aria-label="Buscar cliente" placeholder="Nombre, teléfono, mail o empresa" value={texto} onChange={(e) => setTexto(e.target.value)} />
+        <input type="search" aria-label="Buscar cliente" placeholder="Buscar por nombre, celular, mail, empresa, DNI o CUIT" value={texto} onChange={(e) => setTexto(e.target.value)} />
         <select aria-label="Particular o empresa" value={filtros.tipo} onChange={(e) => ir({ tipo: e.target.value })}>
           <option value="">Particulares y empresas</option>
           {Object.entries(TIPOS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
         <select aria-label="Origen" value={filtros.origen} onChange={(e) => ir({ origen: e.target.value })}>
           <option value="">Todos los orígenes</option>
-          {Object.entries(ORIGENES).map(([v, n]) => <option key={v} value={v}>{n}</option>)}
+          {otras.map((f) => <option key={f} value={f}>{f}</option>)}
+          {canales.map(([v, n]) => <option key={v} value={v}>{n}</option>)}
         </select>
       </div>
       <div className="tabla" aria-busy={buscando}>
         <table>
-          <thead><tr><th>Nombre</th><th>Tipo</th><th>Teléfono</th><th>Mail</th><th>Empresa</th><th>Origen</th><th>Pedidos</th><th>Compró</th></tr></thead>
+          <thead><tr><th>Nombre</th><th>Tipo</th><th>Celular</th><th>Mail</th><th>Empresa</th><th>Origen</th><th>Pedidos</th><th>Compró</th><th aria-label="Eliminar" /></tr></thead>
           <tbody>
             {filas.map((c) => (
               <tr key={c.id} className="abre" onClick={() => abrir({ cliente: c.id })}>
-                <td><button className="enlace" onClick={(e) => { e.stopPropagation(); abrir({ cliente: c.id }); }}>{c.nombre}</button></td>
+                <td><button className="nombre" onClick={(e) => { e.stopPropagation(); abrir({ cliente: c.id }); }}>{c.nombre}</button></td>
                 <td>{c.tipo && <em className={`chip ${c.tipo}`}>{TIPOS[c.tipo]}</em>}</td>
                 <td className="tel">{telefonoLegible(c.telefono)}</td><td>{c.email}</td><td>{c.empresa}</td>
-                <td>{ORIGENES[c.origen]}</td><td>{c.consultas || ""}</td><td>{c.comprado ? pesos(c.comprado) : ""}</td>
+                <td>{c.fuente ?? ORIGENES[c.origen]}</td><td>{c.consultas || ""}</td><td>{c.comprado ? pesos(c.comprado) : ""}</td>
+                <td><button className="cruz" aria-label={`Eliminar a ${c.nombre}`} title="Eliminar cliente" onClick={(e) => { e.stopPropagation(); borrar({ id: c.id, nombre: c.nombre, pedidos: c.consultas }); }}>×</button></td>
               </tr>
             ))}
           </tbody>
         </table>
-        {!filas.length && <p className="tenue vacio">No hay clientes para mostrar.</p>}
+        {!filas.length && <p className="nada">{filtra ? "No hay clientes con ese filtro." : "Todavía no hay clientes. Los que escriben por WhatsApp o piden por la web aparecen solos."}</p>}
       </div>
-      <div className="filtros">
+      <div className="botones">
         {filtros.p > 1 && <button className="secundario" onClick={() => ir({ p: filtros.p - 1 })}>Anteriores</button>}
         {hayMas && <button className="secundario" onClick={() => ir({ p: filtros.p + 1 })}>Siguientes</button>}
       </div>
@@ -64,5 +71,5 @@ export function ListaClientes({ filas, hayMas, filtros }: { filas: FilaContacto[
 
 export function BotonNuevoCliente() {
   const { abrir } = usePanel();
-  return <button onClick={() => abrir({ nuevo: "cliente" })}>Cargar cliente</button>;
+  return <button onClick={() => abrir({ nuevo: "cliente" })}>Nuevo cliente</button>;
 }

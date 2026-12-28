@@ -8,13 +8,14 @@ import { actualizarTablas } from "../src/actualizaciones";
 import { type Base, crearConsulta } from "../src/base";
 import { hoyEnArgentina, leerCatalogo } from "../src/catalogo";
 import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/contactos";
-import { categoriaDeAsunto } from "../src/derivacion";
+import { categoriaDeAsunto, tiposDePedido } from "../src/derivacion";
+import { normalizarCuit, normalizarDni } from "../src/documentos";
 import { recibirFormulario } from "../src/formulario";
 import {
-  anotar, borrarConsulta, buscarContactos, cambiarCliente, cambiarEstado, consultasDe, deshacerMovimiento, historia, masVendidos, tablero, ventasPor, ventasPorMes,
+  anotar, borrarConsulta, borrarRubro, crearRubro, renombrarRubro, rubros, todosLosProductos, buscarContactos, cambiarCliente, cambiarEstado, consultasDe, deshacerMovimiento, historia, masVendidos, tablero, ventasPor, ventasPorMes,
 } from "../src/panel";
 import { recibirPedidoCatalogo } from "../src/pedido-catalogo";
-import { hayUsuarios, preparar } from "../src/preparacion";
+import { crearTablas, hayUsuarios, preparar } from "../src/preparacion";
 import { recibirPedidoWeb } from "../src/pedido-web";
 import { normalizarTelefono } from "../src/telefono";
 import { agregarAlEquipo, cerrarSesion, crearUsuario, equipo, ingresar, usuarioDeSesion } from "../src/usuarios";
@@ -42,7 +43,7 @@ let memoria: PGlite | undefined;
 
 beforeEach(async () => {
   const sql = (await readFile("sql/001_tablas.sql", "utf8")) + (await readFile("sql/002_catalogo_inicial.sql", "utf8"));
-  const todo = `drop table if exists actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
+  const todo = `drop table if exists rubros, actividad, contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
   if (pool) await pool.query(todo);
   else await (memoria ??= new PGlite()).exec(todo);
   // PGlite no acepta varias sentencias juntas en query, y Postgres sí.
@@ -342,18 +343,22 @@ test("la IA guarda el mail y no lo vuelve a pedir", async () => {
   expect(ficha()).toContain("ya está cargado: mail");
 });
 
+const NUEVAS = ["apellido", "dni", "cuit", "fuente"];
 test("una base en uso se pone al día sin perder nada", async () => {
   // Como estaba antes: sin las columnas ni la tabla nuevas.
   await db.query("drop table actividad");
+  await db.query("drop table rubros cascade");
+  for (const c of NUEVAS) await db.query(`alter table contactos drop column ${c}`);
   await db.query("alter table contactos drop column tipo");
   await db.query("alter table consultas drop column tipo");
   await db.query("insert into contactos (nombre, email, origen) values ('Vieja', 'vieja@x.com', 'manual')");
   await db.query("insert into consultas (contacto_id, categoria, responsable, resumen, total, origen, estado, confirmado_por, confirmado_en) select id, 'pedido', 'luca', 'Algo', 1520, 'manual', 'confirmada', 'Agus', now() from contactos");
   const [contactos, consultas, productos] = [await filas("contactos"), await filas("consultas"), await filas("productos")];
   await Promise.all([actualizarTablas(db), actualizarTablas(db)]);
-  expect(await filas("contactos")).toEqual(contactos.map((c) => ({ ...c, tipo: null })));
+  expect(await filas("contactos")).toEqual(contactos.map((c) => ({ ...c, tipo: null, ...Object.fromEntries(NUEVAS.map((x) => [x, null])) })));
   expect(await filas("consultas")).toEqual(consultas.map((c) => ({ ...c, tipo: null })));
   expect(await filas("productos")).toEqual(productos);
+  expect(new Set(await rubros(db))).toEqual(new Set(productos.map((p) => p.rubro)));
   expect((await historia(db, contactos[0].id)).map((h) => h.tipo).sort()).toEqual(["alta", "estado", "pedido"]);
 });
 
@@ -393,6 +398,51 @@ test("filtra por fecha de creación, con la hora de Buenos Aires y también lo c
   expect(await tablero(db)).toHaveLength(0);
   expect(await tablero(db, "2026-06-10", "2026-06-10")).toHaveLength(1);
   expect(await tablero(db, "2026-06-11")).toHaveLength(0);
+});
+
+test("rubros: agregar, renombrar y eliminar sin perder productos", async () => {
+  const de = async (r: string) => (await todosLosProductos(db)).filter((p) => p.rubro === r).length;
+  const total = (await filas("productos")).length;
+  const [uno, dos] = await rubros(db) as [string, string];
+  const [enUno, enDos] = [await de(uno), await de(dos)];
+  expect(await crearRubro(db, "Desayunos")).toBe(true);
+  expect(await crearRubro(db, "desayunos")).toBe(false);
+  expect((await rubros(db)).at(-1)).toBe("Desayunos");
+  expect(await renombrarRubro(db, uno, dos.toUpperCase())).toBe(false);
+  expect(await renombrarRubro(db, uno, "Otro nombre")).toBe(true);
+  expect(await de("Otro nombre")).toBe(enUno);
+  await expect(borrarRubro(db, "Otro nombre", null)).rejects.toMatchObject({ code: "23503" }); // tiene productos
+  await expect(borrarRubro(db, "Otro nombre", { pasarA: "No existe" })).rejects.toMatchObject({ code: "23503" });
+  expect(await de("Otro nombre")).toBe(enUno);
+  await borrarRubro(db, "Otro nombre", { pasarA: dos });
+  expect(await de(dos)).toBe(enUno + enDos);
+  await borrarRubro(db, "Desayunos", null);
+  expect(await filas("productos")).toHaveLength(total);
+  await borrarRubro(db, dos, "eliminar");
+  expect(await filas("productos")).toHaveLength(total - enUno - enDos);
+  // Volver a preparar la base no trae de vuelta lo eliminado.
+  await crearTablas(db);
+  expect(await filas("productos")).toHaveLength(total - enUno - enDos);
+});
+
+test("clientes: apellido, DNI, CUIT y origen, completos o no", async () => {
+  expect([normalizarDni("30.123.456"), normalizarDni("123")]).toEqual(["30123456", undefined]);
+  expect([normalizarCuit("30-71234567-1"), normalizarCuit("30-71234567-2"), normalizarCuit("20123")]).toEqual(["30712345671", undefined, undefined]);
+  await importarContactos(db, "Nombre;Apellido;Celular;DNI;CUIT;Origen\nAna;Pérez;11 1234-5678;30.123.456;30-71234567-1;Instagram\nBeto;;11 1234-5679;1;1;");
+  expect(await filas("contactos")).toMatchObject([
+    { nombre: "Ana", apellido: "Pérez", dni: "30123456", cuit: "30712345671", fuente: "Instagram", origen: "planilla" }, { nombre: "Beto", apellido: null, dni: null, cuit: null }]);
+  for (const q of ["ana perez", "30.123.456", "30-71234567-1"]) expect((await buscarContactos(db, q, "", 1)).map((c) => c.nombre)).toEqual(["Ana Pérez"]);
+  expect(await buscarContactos(db, "", "instagram", 1)).toHaveLength(1);
+  // "Ana Pérez" ya cargada con todo en el nombre: el apellido no se repite.
+  await guardarContacto(db, { nombre: "Eva Ruiz", telefono: "5491112340000" }, "manual");
+  await guardarContacto(db, { nombre: "Eva", apellido: "Ruiz", telefono: "5491112340000" }, "planilla");
+  expect((await buscarContactos(db, "eva", "", 1))[0]!.nombre).toBe("Eva Ruiz");
+});
+
+test("alergias y reclamos no son tipos de pedido, pero los que hay conservan el suyo", () => {
+  expect(Object.keys(tiposDePedido())).not.toEqual(expect.arrayContaining(["reclamo"]));
+  expect(tiposDePedido()).not.toHaveProperty("alergia_o_celiaquia");
+  expect(tiposDePedido("reclamo")).toMatchObject({ reclamo: "Reclamo", pedido: "Pedido", comprobante_o_pago: "Pago o comprobante" });
 });
 
 test("controles de texto", () => {

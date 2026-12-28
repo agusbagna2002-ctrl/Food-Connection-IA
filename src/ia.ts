@@ -12,7 +12,7 @@ import { INSTRUCCIONES } from "./prompt";
 export type Turno = {
   texto: string;
   derivar?: { categoria: Categoria; resumen: string; fecha_evento?: string; personas?: number; entrega?: Entrega; horario?: string; direccion?: string };
-  datos: { nombre?: string; email?: string; empresa?: string };
+  datos: { nombre?: string; apellido?: string; email?: string; empresa?: string };
   presupuesto?: { medio: MedioPago; lineas: Linea[]; total: number };
   montosPermitidos: Set<number>;
 };
@@ -81,7 +81,8 @@ export async function responder(
     name: "guardar_datos",
     description: "Guarda en la ficha los datos que el cliente dio sobre sí mismo.",
     inputSchema: z.object({
-      nombre: z.string().max(120).optional(),
+      nombre: z.string().max(120).optional().describe("Sin el apellido."),
+      apellido: z.string().max(120).optional(),
       email: z.email().max(200).optional(),
       empresa: z.string().max(120).optional(),
     }),

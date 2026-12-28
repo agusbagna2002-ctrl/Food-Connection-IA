@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { crearPedido } from "@/app/acciones";
-import { ETIQUETAS } from "@/src/derivacion";
+import { tiposDePedido } from "@/src/derivacion";
 import type { FichaContacto } from "@/src/panel";
 import { BuscarCliente } from "./buscar-cliente";
 import { ENTREGAS } from "./ficha-pedido";
@@ -64,7 +64,7 @@ function Campos({ cliente }: { cliente: FichaContacto }) {
       </div>
       <Elegir etiqueta="El pedido es" opciones={TIPOS} valor={tipo} onCambio={setTipo} />
       <label>Tipo de pedido
-        <select name="categoria" defaultValue="pedido">{Object.entries(ETIQUETAS).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
+        <select name="categoria" defaultValue="pedido">{Object.entries(tiposDePedido()).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>
       </label>
       <div>
         <h3>Productos <small className="opcional">Opcional</small></h3>

@@ -10,7 +10,7 @@ export type Contacto = {
 };
 export type Entrante = { waId: string; telefono?: string; bsuid?: string; nombre?: string; texto: string };
 
-const CAMPOS = "id::text, telefono, bsuid, coalesce(nombre, nombre_whatsapp) as nombre, coalesce(pausado_hasta > now(), false) as pausado, derivado_a, " +
+const CAMPOS = "id::text, telefono, bsuid, coalesce(nullif(concat_ws(' ', nombre, apellido), ''), nombre_whatsapp) as nombre, coalesce(pausado_hasta > now(), false) as pausado, derivado_a, " +
   "array_remove(array[case when nombre <> '' then 'nombre' end, case when email <> '' then 'mail' end, case when empresa <> '' then 'empresa' end], null) as cargados";
 
 export const verContacto = async (db: Base, id: string): Promise<Contacto> =>
@@ -115,11 +115,13 @@ export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string>
 }
 
 /** Completa la ficha con lo que dijo el cliente, sin pisar lo que ya está cargado. */
-export const completarDatos = (db: Base, id: string, d: { nombre?: string; email?: string; empresa?: string }) =>
+export const completarDatos = (db: Base, id: string, d: { nombre?: string; apellido?: string; email?: string; empresa?: string }) =>
   db.query(
     `update contactos set nombre = coalesce(nombre, $2), empresa = coalesce(empresa, $4),
+       -- si el nombre cargado ya trae el apellido, no se repite
+       apellido = coalesce(apellido, case when strpos(lower(coalesce(nombre, '')), lower($5::text)) = 0 then $5 end),
        email = coalesce(email, case when not exists (select 1 from contactos where email = lower($3)) then lower($3) end)
-     where id = $1`, [id, d.nombre?.trim() || null, d.email?.trim() || null, d.empresa?.trim() || null]);
+     where id = $1`, [id, d.nombre?.trim() || null, d.email?.trim() || null, d.empresa?.trim() || null, d.apellido?.trim() || null]);
 
 /** Último presupuesto que la IA le pasó en las últimas 24 horas. */
 export const ultimoPresupuesto = async (db: Base, contacto: string): Promise<Pedido | undefined> =>

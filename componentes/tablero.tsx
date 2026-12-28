@@ -40,7 +40,7 @@ export function Tablero({ consultas, hoy, desde, hasta }: { consultas: Consulta[
   const hayFiltro = Boolean(texto || de || tipo || desde || hasta);
 
   return (
-    <div className="pedidos">
+    <div className="pantalla pedidos">
       <div className="titulo">
         <h1>Pedidos</h1>
         <button onClick={() => abrir({ nuevo: "pedido" })}>Nuevo pedido</button>

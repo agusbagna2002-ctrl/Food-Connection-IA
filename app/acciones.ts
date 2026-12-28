@@ -7,12 +7,14 @@ import { z } from "zod";
 import { crearConsulta, type Pedido } from "@/src/base";
 import { guardarContacto, importarContactos, leerArchivo, type Importacion } from "@/src/contactos";
 import { CATEGORIAS, NOMBRES, REPARTO, type Responsable } from "@/src/derivacion";
-import { anotar, borrarConsulta, cambiarCliente, cambiarEstado, deshacerMovimiento } from "@/src/panel";
+import { anotar, borrarConsulta, borrarRubro, cambiarCliente, cambiarEstado, crearRubro, deshacerMovimiento, renombrarRubro, type SusProductos } from "@/src/panel";
 import { ESTADOS, type Estado } from "@/src/estados";
 import { recibirPedidoWeb, type ResultadoWeb } from "@/src/pedido-web";
 import { avisos, base } from "@/src/servicios";
 import { COOKIE, exigirUsuario, opcionesCookie } from "@/src/sesion";
+import { normalizarCuit, normalizarDni } from "@/src/documentos";
 import { normalizarTelefono } from "@/src/telefono";
+import { plano } from "@/src/texto";
 import { preparar as prepararApp } from "@/src/preparacion";
 import { agregarAlEquipo, cerrarSesion, ingresar } from "@/src/usuarios";
 
@@ -55,13 +57,14 @@ export async function preparar(_: Aviso, f: FormData): Promise<Aviso> {
   return iniciarSesion((await ingresar(base(), r.data.email, r.data.clave))!);
 }
 
-export async function agregarPersona(_: Aviso, f: FormData): Promise<Aviso> {
+/** Devuelve la contraseña para mostrarla esa única vez. */
+export async function agregarPersona(datos: unknown): Promise<Respuesta<{ clave: string }>> {
   await exigirUsuario();
-  const r = Persona.safeParse(Object.fromEntries(f));
+  const r = Persona.safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const clave = await agregarAlEquipo(base(), r.data.email, r.data.nombre);
-  revalidatePath("/equipo");
-  return { ok: `Listo. La contraseña de ${r.data.nombre} es ${clave} . Copiala ahora: no se vuelve a mostrar.` };
+  refrescar();
+  return { clave };
 }
 
 export async function salir() {
@@ -79,23 +82,29 @@ const refrescar = () => revalidatePath("/", "layout");
 const TELEFONO = "Revisá el teléfono: va con código de área, por ejemplo 11 1234-5678.";
 const tipo = z.preprocess(vacioEsNada, z.enum(["particular", "empresa"]).nullable());
 
+/** Deja un dato escrito siempre igual, o avisa si no es válido. */
+const limpiar = (como: (t: string) => string | undefined, error: string) => (t: string | null, ctx: z.RefinementCtx) => {
+  const limpio = t && como(t);
+  if (limpio === undefined) ctx.addIssue({ code: "custom", message: error });
+  return limpio || null;
+};
+
 // Cada campo se guarda solo, al salir de él. El teléfono queda siempre escrito igual.
 const Contacto = z.object({
-  nombre: texto(120),
-  telefono: texto(40).transform((t, ctx) => {
-    const n = t && normalizarTelefono(t);
-    if (n === undefined) ctx.addIssue({ code: "custom", message: TELEFONO });
-    return n || null;
-  }),
+  nombre: z.string({ error: "Falta el nombre." }).trim().min(1, "El nombre es obligatorio.").max(120),
+  telefono: z.string({ error: "Falta el celular." }).trim().min(1, "El celular es obligatorio.").max(40).transform(limpiar(normalizarTelefono, TELEFONO)),
+  apellido: texto(120), fuente: texto(80),
+  dni: texto(20).transform(limpiar(normalizarDni, "Revisá el DNI: son 7 u 8 números.")),
+  cuit: texto(20).transform(limpiar(normalizarCuit, "Revisá el CUIT/CUIL: son 11 números y alguno no coincide.")),
   email: z.preprocess(vacioEsNada, z.email("Ese mail no parece válido.").max(200).toLowerCase().nullable()),
   empresa: texto(120), notas: texto(4000), tipo,
 });
 
 export async function crearContacto(datos: unknown): Promise<Respuesta<{ id: string; nuevo: boolean }>> {
   await exigirUsuario();
-  const r = Contacto.partial().safeParse(datos);
+  // Lo obligatorio es para quien carga a mano. Lo que entra solo se guarda con lo que traiga.
+  const r = Contacto.partial().required({ nombre: true, telefono: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
-  if (!r.data.telefono && !r.data.email) return { error: "Cargá al menos un teléfono o un mail." };
   const limpio = Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, v ?? undefined]));
   const guardado = await guardarContacto(base(), limpio, "manual");
   refrescar();
@@ -253,28 +262,91 @@ export async function borrarPedido(consulta: string): Promise<Respuesta> {
 
 // ---- Productos ----
 
-export async function guardarProducto(_: Aviso, f: FormData): Promise<Aviso> {
+const positivo = entero.transform((n) => n || null); // un precio o un lote en 0 es "sin cargar"
+const Producto = z.object({
+  nombre: z.string().trim().min(1, "El nombre es obligatorio.").max(200), rubro: z.string().min(1, "Elegí un rubro.").max(60),
+  incluye: texto(2000), unidad: texto(100), hasta: fecha,
+  personas: positivo, lote: positivo, efectivo: positivo, transferencia: positivo,
+  activo: z.enum(["si", "no"]).transform((v) => v === "si"),
+});
+const sinRubro = (e: unknown) => (e as { code?: string }).code === "23503";
+const YA_NO = "Ese rubro ya no existe. Recargá la página.";
+
+export async function crearProducto(datos: unknown): Promise<Respuesta<{ id: string }>> {
   await exigirUsuario();
-  const r = z.object({
-    id: texto(100), nombre: z.string().trim().min(1, "Falta el nombre.").max(200), incluye: texto(2000), unidad: texto(100),
-    personas: entero, lote: entero, efectivo: entero, transferencia: entero, hasta: fecha, rubro: texto(60),
-  }).safeParse(Object.fromEntries(f));
+  const r = Producto.omit({ activo: true }).safeParse(datos);
   if (!r.success) return { error: primerError(r.error) };
   const d = r.data;
-  const nada = (n: number | null) => n || null; // un precio o mínimo en 0 es "sin cargar"
-  const valores = [d.nombre, d.incluye, d.unidad, nada(d.personas), nada(d.lote), nada(d.efectivo), nada(d.transferencia), d.hasta, f.get("activo") === "on", d.rubro ?? "Otros"];
-  if (d.id) {
+  const nuevo = `${plano(d.nombre).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}-${Date.now().toString(36)}`;
+  try {
     await base().query(
-      `update productos set nombre = $1, incluye = $2, unidad = $3, personas = $4, lote = $5, efectivo = $6, transferencia = $7, hasta = $8::date, activo = $9, rubro = $10 where id = $11`,
-      [...valores, d.id]);
-  } else {
-    const nuevoId = `${d.nombre.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60)}-${Date.now().toString(36)}`;
-    await base().query(
-      `insert into productos (nombre, incluye, unidad, personas, lote, efectivo, transferencia, hasta, activo, rubro, id) values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, $10, $11)`,
-      [...valores, nuevoId]);
+      `insert into productos (id, nombre, rubro, incluye, unidad, hasta, personas, lote, efectivo, transferencia)
+       values ($1, $2, $3, $4, $5, $6::date, $7, $8, $9, $10)`,
+      [nuevo, d.nombre, d.rubro, d.incluye, d.unidad, d.hasta, d.personas, d.lote, d.efectivo, d.transferencia]);
+  } catch (e) {
+    if (sinRubro(e)) return { error: YA_NO };
+    throw e;
   }
-  revalidatePath("/productos");
-  return { ok: "Guardado. La IA ya usa estos datos." };
+  refrescar();
+  return { id: nuevo };
+}
+
+const idProducto = z.string().min(1).max(100);
+export async function cambiarProducto(producto: string, campo: string, valor: string): Promise<Respuesta> {
+  await exigirUsuario();
+  const r = campoDe(Producto, campo, valor);
+  if ("error" in r) return { error: r.error! };
+  try {
+    await base().query(`update productos set ${campo} = $2 where id = $1`, [idProducto.parse(producto), r.valor]);
+  } catch (e) {
+    if (sinRubro(e)) return { error: YA_NO };
+    throw e;
+  }
+  refrescar();
+  return {};
+}
+
+/** Los pedidos guardan una copia de sus productos, así que no cambian. */
+export async function borrarProducto(producto: string): Promise<Respuesta> {
+  await exigirUsuario();
+  await base().query("delete from productos where id = $1", [idProducto.parse(producto)]);
+  refrescar();
+  return {};
+}
+
+const NombreRubro = z.string().trim().min(1, "Escribí el nombre del rubro.").max(60);
+const REPETIDO = "Ya hay un rubro con ese nombre.";
+
+export async function agregarRubro(nombre: string): Promise<Respuesta> {
+  await exigirUsuario();
+  const r = NombreRubro.safeParse(nombre);
+  if (!r.success) return { error: primerError(r.error) };
+  if (!(await crearRubro(base(), r.data))) return { error: REPETIDO };
+  refrescar();
+  return {};
+}
+
+export async function cambiarRubro(nombre: string, nuevo: string): Promise<Respuesta> {
+  await exigirUsuario();
+  const r = NombreRubro.safeParse(nuevo);
+  if (!r.success) return { error: primerError(r.error) };
+  if (!(await renombrarRubro(base(), nombre, r.data))) return { error: REPETIDO };
+  refrescar();
+  return {};
+}
+
+const Destino = z.union([z.object({ pasarA: z.string().min(1).max(60) }), z.literal("eliminar"), z.null()]);
+export async function eliminarRubro(nombre: string, productos: SusProductos): Promise<Respuesta> {
+  await exigirUsuario();
+  const que = Destino.parse(productos);
+  try {
+    await borrarRubro(base(), nombre, que);
+  } catch (e) {
+    if (sinRubro(e)) return { error: "Los rubros cambiaron mientras tanto y no se borró nada. Recargá la página y probá de nuevo." };
+    throw e;
+  }
+  refrescar();
+  return {};
 }
 
 // ---- Página pública de pedidos ----
