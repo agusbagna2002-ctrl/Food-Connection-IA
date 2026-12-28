@@ -1,0 +1,81 @@
+# Food Connection: CRM e IA de WhatsApp
+
+Una sola app con cuatro partes:
+
+- **Pedidos y consultas:** tablero con todo lo que entra por WhatsApp, por la web o a mano. La IA arma el pedido, pero solo una persona lo confirma, después de ver el pago acreditado.
+- **Clientes:** se cargan a mano, desde una planilla o solos cuando escriben. Nadie se duplica: se reconoce por teléfono o mail.
+- **Productos:** de acá lee la IA. Un cambio de precio se usa en la respuesta siguiente.
+- **Ventas:** métricas de los pedidos confirmados.
+
+Además, `/pedir` es una página pública para armar un pedido.
+
+## Ponerla en marcha
+
+1. En Vercel, importar este repositorio y crear una base Postgres (Storage > Neon). Food Connection es un negocio, así que corresponde el plan Pro.
+2. Copiar `.env.example` como `.env`, completar `DATABASE_URL` y cargar las mismas variables en Vercel.
+3. Crear las tablas y el primer usuario:
+   ```bash
+   npm install
+   npm run db
+   npm run usuario -- mail@ejemplo.com "Nombre"
+   ```
+   El segundo comando muestra la contraseña una sola vez. Para cambiarla, se corre de nuevo.
+4. Para usarla en la compu: `npm run dev`.
+
+`npm run db` se puede repetir: no borra nada ni pisa productos ya editados.
+
+## Conectar WhatsApp
+
+1. En developers.facebook.com, crear una app de tipo empresa y sumarle WhatsApp. Conviene un número nuevo: **no puede ser el de ninguna persona a la que se deriva**.
+2. Cargar en Vercel las variables `WHATSAPP_*`, `ANTHROPIC_API_KEY` y `TELEFONO_*`.
+3. En la configuración del webhook, poner `https://TU-DOMINIO/api/webhook` y el mismo `WHATSAPP_VERIFY_TOKEN`. Suscribir el campo `messages`.
+4. Para que el equipo reciba un aviso por cada consulta, crear una plantilla de utilidad en español de Argentina con cuatro variables: tipo, nombre, teléfono y detalle. Su nombre va en `WHATSAPP_PLANTILLA_AVISO`. Sin plantilla no hay aviso, pero la consulta queda en el tablero y el cliente recibe el enlace igual.
+5. Antes de salir, pasar a un token permanente y cargar un medio de pago en Meta. Sin medio de pago, Meta deja de entregar mensajes después de los 1.000 gratis del mes.
+
+Para probar a la IA sin WhatsApp: `npm run chat` (necesita `ANTHROPIC_API_KEY` y `TELEFONO_ADMINISTRACION`).
+
+## Conectar el formulario de la WordPress
+
+La WordPress manda cada consulta a `/api/formulario` con la clave de `FORMULARIO_CLAVE`. Con WPForms alcanza con este código, en un plugin de fragmentos. Los nombres de la izquierda tienen que coincidir con los títulos de los campos del formulario:
+
+```php
+add_action( 'wpforms_process_complete', function ( $fields ) {
+    $campos = array( 'Nombre' => 'nombre', 'Teléfono' => 'telefono', 'Email' => 'email', 'Asunto' => 'asunto', 'Mensaje' => 'mensaje' );
+    $datos  = array();
+    foreach ( $fields as $campo ) {
+        if ( isset( $campos[ $campo['name'] ] ) ) {
+            $datos[ $campos[ $campo['name'] ] ] = $campo['value'];
+        }
+    }
+    wp_remote_post( 'https://TU-DOMINIO/api/formulario', array(
+        'timeout' => 10,
+        'headers' => array( 'Content-Type' => 'application/json', 'Authorization' => 'Bearer ' . FC_FORMULARIO_CLAVE ),
+        'body'    => wp_json_encode( $datos ),
+    ) );
+} );
+```
+
+La clave se define en `wp-config.php`: `define( 'FC_FORMULARIO_CLAVE', '...' );`
+
+## Reglas que cumple el código, aunque la IA se equivoque
+
+- El total lo calcula `src/cotizador.ts`. Si la IA escribe un monto que no salió del catálogo, ese mensaje no se manda y la charla pasa a una persona.
+- Un mensaje que parece confirmar un pago tampoco se manda.
+- Alergias y celiaquía no llegan a la IA: van directo a una persona.
+- Después de derivar, la IA queda en pausa 12 horas con ese cliente. Se puede cambiar desde su ficha.
+
+## Dónde cambiar cada cosa
+
+| Qué | Dónde |
+|---|---|
+| Quién atiende cada tema | `REPARTO` en `src/derivacion.ts` (lo dudoso dice "A CONFIRMAR") |
+| Tono y reglas de la IA | `src/prompt.ts` |
+| Productos y precios | Panel, Productos |
+
+## Fusionarla con la app actual
+
+Los productos conservan los id de la app actual y los contactos tienen `id_externo`. Clientes, pedidos y productos se descargan en CSV desde el panel.
+
+## Pruebas
+
+`npm test` corre con una base en memoria, sin llamar a Meta ni a Claude. `npm run tipos` revisa los tipos.

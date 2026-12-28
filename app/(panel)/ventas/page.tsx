@@ -1,0 +1,61 @@
+import { ORIGENES, pesos } from "@/componentes/formato";
+import { hoyEnArgentina } from "@/src/catalogo";
+import { ETIQUETAS } from "@/src/derivacion";
+import { conversion, masVendidos, ventasPor, ventasPorMes, type Grupo } from "@/src/panel";
+import { base } from "@/src/servicios";
+import { exigirUsuario } from "@/src/sesion";
+
+const mesLegible = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateString("es-AR", { month: "long", year: "numeric", timeZone: "UTC" });
+
+function TablaGrupo({ titulo, grupos, nombres }: { titulo: string; grupos: Grupo[]; nombres: Record<string, string> }) {
+  return (
+    <section className="caja tabla">
+      <h2>{titulo}</h2>
+      <table><thead><tr><th></th><th>Pedidos</th><th>Vendido</th></tr></thead>
+        <tbody>{grupos.map((g) => <tr key={g.clave}><td>{nombres[g.clave] ?? g.clave}</td><td>{g.pedidos}</td><td>{pesos(g.vendido)}</td></tr>)}</tbody></table>
+    </section>
+  );
+}
+
+export default async function PaginaVentas() {
+  await exigirUsuario();
+  const db = base();
+  const [meses, productos, tipos, origenes, c] = await Promise.all([
+    ventasPorMes(db), masVendidos(db), ventasPor(db, "categoria"), ventasPor(db, "origen"), conversion(db),
+  ]);
+  const mes = hoyEnArgentina().slice(0, 7);
+  const actual = meses.find((m) => m.mes === mes) ?? { mes, pedidos: 0, vendido: 0 };
+  const mayor = Math.max(...meses.map((m) => m.vendido), 1);
+  return (
+    <>
+      <div className="titulo"><div><h1>Ventas</h1><p className="tenue">Solo pedidos confirmados por una persona y con total cargado.</p></div><div className="filtros"><a href="/api/exportar/pedidos">Descargar pedidos</a></div></div>
+      <dl className="numeros">
+        <div><dt>Vendido este mes</dt><dd>{pesos(actual.vendido)}</dd></div>
+        <div><dt>Pedidos confirmados este mes</dt><dd>{actual.pedidos}</dd></div>
+        <div><dt>Promedio por pedido</dt><dd>{actual.pedidos ? pesos(Math.round(actual.vendido / actual.pedidos)) : "Sin datos"}</dd></div>
+        <div><dt>Consultas que terminaron en venta, 30 días</dt><dd>{c.entraron ? `${c.confirmadas} de ${c.entraron}` : "Sin datos"}</dd></div>
+      </dl>
+      {meses.length ? (
+        <div className="dos-columnas">
+          <section className="caja tabla">
+            <h2>Por mes</h2>
+            <table><thead><tr><th>Mes</th><th>Pedidos</th><th>Vendido</th><th className="ancha"></th></tr></thead>
+              <tbody>{meses.map((m) => (
+                <tr key={m.mes}><td>{mesLegible(m.mes)}</td><td>{m.pedidos}</td><td>{pesos(m.vendido)}</td>
+                  <td aria-hidden="true"><div className="barra-mes" style={{ width: `${(m.vendido / mayor) * 100}%` }} /></td></tr>
+              ))}</tbody></table>
+          </section>
+          <section className="caja tabla">
+            <h2>Lo más vendido en 12 meses</h2>
+            {productos.length ? (
+              <table><thead><tr><th>Producto</th><th>Cant.</th><th>Vendido</th></tr></thead>
+                <tbody>{productos.map((p) => <tr key={p.nombre}><td>{p.nombre}</td><td>{p.cantidad}</td><td>{pesos(p.vendido)}</td></tr>)}</tbody></table>
+            ) : <p className="tenue">Aparece cuando haya pedidos con productos cotizados.</p>}
+          </section>
+          <TablaGrupo titulo="Por tipo de pedido, 12 meses" grupos={tipos} nombres={ETIQUETAS} />
+          <TablaGrupo titulo="Por dónde entraron, 12 meses" grupos={origenes} nombres={ORIGENES} />
+        </div>
+      ) : <p className="caja tenue">Las métricas aparecen cuando se confirme el primer pedido.</p>}
+    </>
+  );
+}

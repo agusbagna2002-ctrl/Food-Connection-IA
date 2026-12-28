@@ -1,0 +1,126 @@
+import type { Linea } from "./cotizador";
+
+export type Consulta = <T = Record<string, unknown>>(sql: string, valores?: unknown[]) => Promise<{ rows: T[] }>;
+export type Base = { query: Consulta };
+
+export type Contacto = {
+  id: string; telefono: string | null; bsuid: string | null; nombre: string | null;
+  pausado: boolean; derivado_a: string | null;
+};
+export type Entrante = { waId: string; telefono?: string; bsuid?: string; nombre?: string; texto: string };
+
+const CAMPOS = "id::text, telefono, bsuid, coalesce(nombre, nombre_whatsapp) as nombre, coalesce(pausado_hasta > now(), false) as pausado, derivado_a";
+
+export const verContacto = async (db: Base, id: string): Promise<Contacto> =>
+  (await db.query<Contacto>(`select ${CAMPOS} from contactos where id = $1`, [id])).rows[0]!;
+
+async function buscarOCrear(db: Base, m: Entrante): Promise<string> {
+  const buscar = () => db.query<{ id: string }>(
+    "select id::text from contactos where bsuid = $1 or telefono = $2 order by (bsuid = $1) desc nulls last limit 1",
+    [m.bsuid ?? null, m.telefono ?? null]);
+  const id = (await buscar()).rows[0]?.id ?? (await db.query<{ id: string }>(
+    "insert into contactos (telefono, bsuid, nombre_whatsapp, origen) values ($1, $2, $3, 'whatsapp') on conflict do nothing returning id::text",
+    [m.telefono ?? null, m.bsuid ?? null, m.nombre ?? null])).rows[0]?.id ?? (await buscar()).rows[0]!.id;
+  // Completa lo que faltaba, sin pisar un dato que ya es de otra ficha.
+  await db.query(
+    `update contactos c set nombre_whatsapp = coalesce($2, nombre_whatsapp),
+       telefono = coalesce(telefono, case when not exists (select 1 from contactos where telefono = $3) then $3 end),
+       bsuid = coalesce(bsuid, case when not exists (select 1 from contactos where bsuid = $4) then $4 end)
+     where id = $1`, [id, m.nombre ?? null, m.telefono ?? null, m.bsuid ?? null]);
+  return id;
+}
+
+/** Guarda el mensaje. Devuelve el contacto, o undefined si Meta lo mandó repetido. */
+export async function guardarEntrante(db: Base, m: Entrante): Promise<string | undefined> {
+  const contacto = await buscarOCrear(db, m);
+  const { rows } = await db.query(
+    "insert into mensajes (contacto_id, wa_id, rol, texto, pendiente) values ($1, $2, 'cliente', $3, true) on conflict (wa_id) do nothing returning id",
+    [contacto, m.waId, m.texto]);
+  return rows.length ? contacto : undefined;
+}
+
+export const tomarTurno = async (db: Base, id: string): Promise<boolean> =>
+  (await db.query(
+    "update contactos set procesando_hasta = now() + interval '3 minutes' where id = $1 and (procesando_hasta is null or procesando_hasta < now()) returning id",
+    [id])).rows.length > 0;
+
+export const soltarTurno = (db: Base, id: string) =>
+  db.query("update contactos set procesando_hasta = null where id = $1", [id]);
+
+export const pendientes = async (db: Base, id: string): Promise<{ id: string; texto: string }[]> =>
+  (await db.query<{ id: string; texto: string }>(
+    "select id::text, texto from mensajes where contacto_id = $1 and pendiente order by id", [id])).rows;
+
+export const marcarAtendidos = (db: Base, ids: string[]) =>
+  db.query("update mensajes set pendiente = false where id = any($1::bigint[])", [ids]);
+
+export const historial = async (db: Base, id: string): Promise<{ rol: "cliente" | "ia"; texto: string; creado: Date }[]> =>
+  (await db.query<{ rol: "cliente" | "ia"; texto: string; creado: Date }>(
+    `select rol, texto, creado from (select id, rol, texto, creado from mensajes
+       where contacto_id = $1 and creado > now() - interval '14 days' order by id desc limit 30) m order by id`, [id])).rows;
+
+export const guardarRespuesta = (db: Base, id: string, texto: string, waId: string | undefined) =>
+  db.query("insert into mensajes (contacto_id, wa_id, rol, texto) values ($1, $2, 'ia', $3)", [id, waId ?? null, texto]);
+
+export const respuestasDelDia = async (db: Base, id: string): Promise<number> =>
+  (await db.query<{ n: number }>(
+    "select count(*)::int as n from mensajes where contacto_id = $1 and rol = 'ia' and creado > now() - interval '1 day'", [id])).rows[0]!.n;
+
+export type NuevaConsulta = {
+  contacto: string; categoria: string; responsable: string; resumen: string; origen: "manual" | "whatsapp" | "formulario";
+  fecha_evento?: string | null; personas?: number | null; total?: number | null; pedido?: Pedido;
+};
+export type Pedido = { medio_pago: string; detalle: Linea[]; total: number };
+
+export const pausarIA = (db: Base, contacto: string, horas: number, categoria: string) =>
+  db.query("update contactos set pausado_hasta = now() + make_interval(hours => $2::int), derivado_a = $3 where id = $1", [contacto, horas, categoria]);
+
+/** Si ya hay una consulta nueva del mismo tema, la actualiza en vez de duplicarla en el tablero. */
+export async function crearConsulta(db: Base, c: NuevaConsulta): Promise<string> {
+  const { pedido } = c;
+  if (c.categoria === "comprobante_o_pago") {
+    // Avisó que pagó: el pedido abierto queda esperando que una persona lo confirme.
+    const { rows } = await db.query<{ id: string }>(
+      `update consultas set estado = 'esperando_pago', resumen = left(resumen || E'\\n' || $2::text, 4000), actualizado = now()
+       where id = (select id from consultas where contacto_id = $1 and estado in ('nueva', 'presupuestada', 'esperando_pago')
+                   order by (total is not null) desc, id desc limit 1) returning id::text`, [c.contacto, c.resumen]);
+    if (rows[0]) return rows[0].id;
+  }
+  const datos = [
+    c.contacto, c.categoria, c.resumen, c.fecha_evento ?? null, c.personas ?? null, pedido?.total ?? c.total ?? null,
+    pedido?.medio_pago ?? null, pedido ? JSON.stringify(pedido.detalle) : null,
+  ];
+  if (c.origen !== "manual") {
+    const { rows } = await db.query<{ id: string }>(
+      `update consultas set resumen = left(resumen || E'\\n' || $3::text, 4000), fecha_evento = coalesce($4::date, fecha_evento),
+         personas = coalesce($5::int, personas), total = coalesce($6::int, total), medio_pago = coalesce($7, medio_pago),
+         detalle = coalesce($8::jsonb, detalle), actualizado = now()
+       where id = (select id from consultas where contacto_id = $1 and categoria = $2 and estado = 'nueva' order by id desc limit 1)
+       returning id::text`, datos);
+    if (rows[0]) return rows[0].id;
+  }
+  return (await db.query<{ id: string }>(
+    `insert into consultas (contacto_id, categoria, resumen, fecha_evento, personas, total, medio_pago, detalle, responsable, origen)
+     values ($1, $2, $3, $4::date, $5::int, $6::int, $7, $8::jsonb, $9, $10) returning id::text`,
+    [...datos, c.responsable, c.origen])).rows[0]!.id;
+}
+
+/** Completa la ficha con lo que dijo el cliente, sin pisar lo que ya está cargado. */
+export const completarDatos = (db: Base, id: string, d: { nombre?: string; email?: string; empresa?: string }) =>
+  db.query(
+    `update contactos set nombre = coalesce(nombre, $2), empresa = coalesce(empresa, $4),
+       email = coalesce(email, case when not exists (select 1 from contactos where email = lower($3)) then lower($3) end)
+     where id = $1`, [id, d.nombre?.trim() || null, d.email?.trim() || null, d.empresa?.trim() || null]);
+
+/** Último presupuesto que la IA le pasó en las últimas 24 horas. */
+export const ultimoPresupuesto = async (db: Base, contacto: string): Promise<Pedido | undefined> =>
+  (await db.query<Pedido>(
+    "select medio_pago, detalle, total from presupuestos where contacto_id = $1 and creado > now() - interval '1 day' order by id desc limit 1",
+    [contacto])).rows[0];
+
+export const marcarAvisada = (db: Base, id: string) =>
+  db.query("update consultas set aviso_enviado = true where id = $1", [id]);
+
+export const guardarPresupuesto = (db: Base, contacto: string, medio: string, detalle: unknown, total: number) =>
+  db.query("insert into presupuestos (contacto_id, medio_pago, detalle, total) values ($1, $2, $3::jsonb, $4)",
+    [contacto, medio, JSON.stringify(detalle), total]);

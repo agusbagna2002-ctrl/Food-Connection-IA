@@ -1,0 +1,284 @@
+import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import Anthropic from "@anthropic-ai/sdk";
+import { PGlite } from "@electric-sql/pglite";
+import pg from "pg";
+import { beforeEach, expect, test } from "vitest";
+import type { Base } from "../src/base";
+import { hoyEnArgentina, leerCatalogo } from "../src/catalogo";
+import { aCsv, guardarContacto, importarContactos, leerArchivo } from "../src/contactos";
+import { categoriaDeAsunto } from "../src/derivacion";
+import { recibirFormulario } from "../src/formulario";
+import { cambiarEstado, masVendidos, tablero, ventasPorMes } from "../src/panel";
+import { recibirPedidoWeb } from "../src/pedido-web";
+import { normalizarTelefono } from "../src/telefono";
+import { cerrarSesion, crearUsuario, ingresar, usuarioDeSesion } from "../src/usuarios";
+import { leerEntorno, leerNegocio } from "../src/config";
+import { mencionaAlergia, montos, pareceConfirmarPago } from "../src/controles";
+import { cotizar } from "../src/cotizador";
+import { recibir, verificar } from "../src/webhook";
+import { crearWhatsApp } from "../src/whatsapp";
+
+const entorno = leerEntorno({
+  WHATSAPP_TOKEN: "t", WHATSAPP_PHONE_NUMBER_ID: "111", WHATSAPP_APP_SECRET: "secreto",
+  WHATSAPP_VERIFY_TOKEN: "clave", WHATSAPP_PLANTILLA_AVISO: "nueva_consulta",
+});
+const telefonos = { TELEFONO_ADMINISTRACION: "5491100000001", TELEFONO_LUCA: "5491100000002" };
+
+let db: Base;
+let enviados: any[];
+let pedidosAClaude: any[];
+let guion: object[][];
+let n = 0;
+
+// Con TEST_DATABASE_URL corre contra un Postgres real; si no, en memoria.
+const pool = process.env.TEST_DATABASE_URL ? new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL }) : undefined;
+let memoria: PGlite | undefined;
+
+beforeEach(async () => {
+  const sql = (await readFile("sql/001_tablas.sql", "utf8")) + (await readFile("sql/002_catalogo_inicial.sql", "utf8"));
+  const todo = `drop table if exists contactos, mensajes, consultas, presupuestos, productos, usuarios, sesiones cascade; ${sql}`;
+  if (pool) await pool.query(todo);
+  else await (memoria ??= new PGlite()).exec(todo);
+  db = (pool ?? memoria) as unknown as Base;
+  enviados = []; pedidosAClaude = []; guion = [];
+});
+
+const texto = (text: string) => [{ type: "text", text }];
+const usar = (name: string, input: object) => [{ type: "tool_use", id: `toolu_${++n}`, name, input }];
+
+const claude = new Anthropic({
+  apiKey: "prueba", maxRetries: 0,
+  fetch: async (_url, init) => {
+    pedidosAClaude.push(JSON.parse(String(init!.body)));
+    const content = guion.shift();
+    if (!content) return new Response('{"type":"error","error":{"type":"api_error","message":"caída"}}', { status: 500 });
+    const stop_reason = content.some((b: any) => b.type === "tool_use") ? "tool_use" : "end_turn";
+    return Response.json({ id: `msg_${++n}`, type: "message", role: "assistant", model: "m", content, stop_reason, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } });
+  },
+});
+const whatsapp = crearWhatsApp(entorno, async (_url, init) => {
+  enviados.push(JSON.parse(String(init!.body)));
+  return Response.json({ messages: [{ id: `wamid.salida${++n}` }] });
+});
+
+const firmar = (c: string) => `sha256=${createHmac("sha256", "secreto").update(c).digest("hex")}`;
+async function llega(mensajes: object[], { firma, negocio = {}, contacto = { wa_id: "549111", user_id: "AR.1", profile: { name: "Ana" } } as object } = {} as any) {
+  const cuerpo = JSON.stringify({
+    object: "whatsapp_business_account",
+    entry: [{ id: "1", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { phone_number_id: "111" }, contacts: [contacto], messages: mensajes } }] }],
+  });
+  const tareas: Promise<unknown>[] = [];
+  const r = await recibir(
+    new Request("https://x/api/webhook", { method: "POST", body: cuerpo, headers: { "x-hub-signature-256": firma ?? firmar(cuerpo) } }),
+    entorno, { db, claude, whatsapp, negocio: leerNegocio({ ...telefonos, ...negocio }) }, (p) => tareas.push(p), 0);
+  await Promise.all(tareas);
+  return r;
+}
+const msj = (body: string, id = `wamid.${++n}`) => ({ from: "549111", from_user_id: "AR.1", id, timestamp: "1", type: "text", text: { body } });
+const filas = async (t: string) => (await db.query<any>(`select * from ${t} order by id`)).rows;
+
+test("verificación de Meta", async () => {
+  const url = (t: string) => new Request(`https://x/api/webhook?hub.mode=subscribe&hub.verify_token=${t}&hub.challenge=42`);
+  expect(await verificar(url("clave"), entorno).text()).toBe("42");
+  expect(verificar(url("otra"), entorno).status).toBe(403);
+});
+
+test("rechaza una firma falsa y no guarda nada", async () => {
+  expect((await llega([msj("hola")], { firma: "sha256=00" })).status).toBe(401);
+  expect(await filas("mensajes")).toHaveLength(0);
+});
+
+test("cotiza con el catálogo y guarda el presupuesto", async () => {
+  guion = [
+    usar("ver_catalogo", {}),
+    usar("calcular_presupuesto", { items: [{ id: "promo-2", cantidad: 2 }], medio_pago: "efectivo" }),
+    texto("Son *$414.000* en efectivo, estimado. Lo confirma el equipo."),
+  ];
+  await llega([msj("2 packs de pernil en efectivo")]);
+  expect(enviados).toHaveLength(1);
+  expect(enviados[0]).toMatchObject({ to: "549111", text: { body: "Son *$414.000* en efectivo, estimado. Lo confirma el equipo." } });
+  expect((await filas("presupuestos"))[0].total).toBe(414000);
+});
+
+test("frena un precio inventado y pasa con una persona", async () => {
+  guion = [texto("Te lo dejo en $99.000")];
+  await llega([msj("precio?")]);
+  expect(enviados[0].text.body).not.toContain("99.000");
+  expect(enviados[0].text.body).toContain("wa.me/5491100000002");
+});
+
+test("frena una confirmación de pago", async () => {
+  guion = [texto("¡Listo! Recibimos tu pago, quedó reservado.")];
+  await llega([msj("ya transferí")]);
+  expect(enviados[0].text.body).not.toContain("Recibimos");
+  expect((await filas("consultas"))[0].categoria).toBe("comprobante_o_pago");
+});
+
+test("evento empresarial va a Administración, avisa y pausa a la IA", async () => {
+  guion = [usar("derivar", { categoria: "evento_empresarial", resumen: "Desayuno\npara 50" }), texto("¡Genial! Te paso con el equipo.")];
+  await llega([msj("desayuno para mi empresa, 50 personas")]);
+  expect(enviados[0].text.body).toContain("wa.me/5491100000001");
+  expect(enviados[1]).toMatchObject({ to: "5491100000001", type: "template" });
+  expect(enviados[1].template.components[0].parameters[3].text).toBe("Desayuno para 50");
+  expect((await filas("consultas"))[0]).toMatchObject({ responsable: "administracion", aviso_enviado: true });
+  await llega([msj("hola?")]);
+  expect(pedidosAClaude).toHaveLength(2); // no volvió a llamar a la IA
+  expect(enviados[2].text.body).toContain("ya la tiene Administración");
+});
+
+test("sin número de Nico, los espacios van a Administración", async () => {
+  guion = [usar("derivar", { categoria: "espacio_para_evento", resumen: "Rooftop" }), texto("Te paso.")];
+  await llega([msj("alquilan el rooftop?")]);
+  expect(enviados[0].text.body).toContain("wa.me/5491100000001");
+});
+
+test("alergias: nunca contesta la IA", async () => {
+  await llega([msj("¿tienen algo para celíacos?")]);
+  expect(pedidosAClaude).toHaveLength(0);
+  expect(enviados[0].text.body).toContain("wa.me/");
+});
+
+test("mensaje repetido: una sola respuesta", async () => {
+  guion = [texto("¡Hola!"), texto("¡Hola de nuevo!")];
+  const m = msj("hola");
+  await llega([m]); await llega([m]);
+  expect(enviados).toHaveLength(1);
+});
+
+test("varios mensajes juntos: una sola respuesta que los ve todos", async () => {
+  guion = [texto("¡Hola!")];
+  await llega([msj("hola"), msj("info"), msj("para 20")]);
+  expect(enviados).toHaveLength(1);
+  expect(pedidosAClaude[0].messages.map((m: any) => m.content)).toEqual(["hola", "info", "para 20"]);
+});
+
+test("dos avisos de Meta a la vez: no se pisan", async () => {
+  guion = [texto("uno"), texto("dos")];
+  await Promise.all([llega([msj("a")]), llega([msj("b")])]);
+  expect((await filas("mensajes")).filter((m) => m.pendiente)).toHaveLength(0);
+  expect(await filas("contactos")).toHaveLength(1);
+  expect(enviados.length).toBeLessThanOrEqual(2);
+});
+
+test("contacto con el número oculto: responde por su id y no duplica la ficha", async () => {
+  guion = [texto("¡Hola!"), texto("¡Hola otra vez!")];
+  await llega([msj("hola")]);
+  const { from, ...oculto } = msj("sigo acá");
+  await llega([oculto], { contacto: { user_id: "AR.1", profile: { name: "Ana" } } });
+  expect(await filas("contactos")).toHaveLength(1);
+  const otro = { ...oculto, id: "wamid.otro", from_user_id: "AR.2" };
+  guion = [texto("¡Hola!")];
+  await llega([otro], { contacto: { user_id: "AR.2", profile: { name: "Beto" } } });
+  expect(enviados[2]).toMatchObject({ recipient: "AR.2" });
+  expect(enviados[2].to).toBeUndefined();
+});
+
+test("si Claude falla, el cliente igual llega a una persona", async () => {
+  await llega([msj("hola")]);
+  expect(enviados[0].text.body).toContain("wa.me/");
+});
+
+test("catálogo y cotizador", async () => {
+  const dic = await leerCatalogo(db, new Date("2026-12-31T23:00:00-03:00"));
+  const ene = await leerCatalogo(db, new Date("2027-01-01T00:30:00-03:00"));
+  expect(dic.some((p) => p.id === "navidad-15")).toBe(true);
+  expect(ene.some((p) => p.id === "navidad-15")).toBe(false);
+  expect(hoyEnArgentina(new Date("2027-01-01T01:00:00Z"))).toBe("2026-12-31");
+  expect(cotizar(dic, [{ id: "navidad-15", cantidad: 1 }], "transferencia")).toMatchObject({ ok: true, total: 130000 });
+  expect(cotizar(dic, [{ id: "promo-2", cantidad: 1 }], "transferencia")).toMatchObject({ total: 230000 });
+  expect(cotizar(dic, [{ id: "bun-pulled", cantidad: 45 }], "transferencia")).toMatchObject({ total: 111000 });
+  expect(cotizar(dic, [{ id: "pinchos-pollo", cantidad: 30 }], "efectivo")).toMatchObject({ ok: false, motivo: expect.stringContaining("de a 20") });
+  expect(cotizar(dic, [{ id: "svc-catering", cantidad: 1 }], "efectivo").ok).toBe(false);
+});
+
+test("pedido completo: cotiza, avisa que pagó y recién una persona confirma", async () => {
+  guion = [
+    usar("calcular_presupuesto", { items: [{ id: "promo-2", cantidad: 1 }], medio_pago: "efectivo" }),
+    usar("guardar_datos", { nombre: "Ana Pérez", email: "ANA@x.com" }),
+    usar("derivar", { categoria: "pedido", resumen: "Pack de pernil", fecha_evento: "2027-01-20", personas: 20 }),
+    texto("¡Anotado! Son $207.000 estimados."),
+  ];
+  await llega([msj("quiero el pack de pernil en efectivo, soy Ana Pérez")]);
+  await db.query("update contactos set pausado_hasta = null");
+  guion = [usar("derivar", { categoria: "comprobante_o_pago", resumen: "Dice que transfirió" }), texto("Gracias, lo revisa el equipo.")];
+  await llega([msj("ya transferí")]);
+  let [c, ...resto] = await tablero(db);
+  expect(resto).toHaveLength(0);
+  expect(c).toMatchObject({ contacto: "Ana Pérez", estado: "esperando_pago", total: 207000, fecha_evento: "2027-01-20", personas: 20, confirmado_por: null });
+  expect(c!.detalle).toMatchObject([{ id: "promo-2", cantidad: 1 }]);
+  expect(await ventasPorMes(db)).toEqual([]);
+  await cambiarEstado(db, c!.id, "confirmada", "Luca");
+  [c] = await tablero(db);
+  expect(c).toMatchObject({ confirmado_por: "Luca" });
+  expect((await ventasPorMes(db))[0]).toMatchObject({ pedidos: 1, vendido: 207000 });
+  expect((await masVendidos(db))[0]).toMatchObject({ nombre: "Fiesta con Pernil", cantidad: 1 });
+  await cambiarEstado(db, c!.id, "perdida", "Luca");
+  expect(await ventasPorMes(db)).toEqual([]);
+});
+
+test("teléfonos argentinos escritos de todas las formas", () => {
+  for (const t of ["11 1234-5678", "011 15 1234-5678", "+54 9 11 1234-5678", "5491112345678", "54 11 1234-5678", "9 11 1234 5678"]) {
+    expect(normalizarTelefono(t), t).toBe("5491112345678");
+  }
+  expect(normalizarTelefono("0351 15 512-3456")).toBe("5493515123456");
+  expect(normalizarTelefono("+598 99 123 456")).toBe("59899123456");
+  expect(normalizarTelefono("1234-5678")).toBeUndefined();
+});
+
+test("importa una planilla sin duplicar ni pisar", async () => {
+  await guardarContacto(db, { nombre: "Ana", telefono: "5491112345678" }, "manual");
+  const csv = "Nombre y Apellido;Teléfono;Mail;Empresa\nOtra Ana;11 1234-5678;ana@x.com;ACME\nBeto;;BETO@x.com;\nSin datos;;;\nMal;123;;";
+  const r = await importarContactos(db, leerArchivo(Buffer.from(csv, "latin1")));
+  expect(r).toMatchObject({ nuevos: 1, completados: 1, salteados: [{ fila: 4 }, { fila: 5 }] });
+  expect(await filas("contactos")).toMatchObject([{ nombre: "Ana", email: "ana@x.com", empresa: "ACME" }, { nombre: "Beto", email: "beto@x.com" }]);
+  await expect(importarContactos(db, "a,b\n1,2")).rejects.toThrow("columna");
+  expect(aCsv([{ x: "=1+1" }])).toContain("'=1+1");
+});
+
+test("el que ya estaba cargado y escribe por WhatsApp no se duplica", async () => {
+  await guardarContacto(db, { nombre: "Ana", telefono: "549111" }, "manual");
+  guion = [texto("¡Hola!")];
+  await llega([msj("hola")]);
+  expect(await filas("contactos")).toMatchObject([{ nombre: "Ana", bsuid: "AR.1", origen: "manual" }]);
+});
+
+test("formulario de la WordPress", async () => {
+  const s = { db, avisos: { whatsapp, negocio: leerNegocio(telefonos) } };
+  const mandar = (datos: object, clave = "k") => recibirFormulario(
+    new Request("https://x", { method: "POST", headers: { authorization: `Bearer ${clave}` }, body: JSON.stringify(datos) }), "k", s);
+  expect((await mandar({}, "otra")).status).toBe(401);
+  expect((await mandar({ nombre: "Ana" })).status).toBe(422);
+  expect((await mandar({ nombre: "Ana", telefono: "11 1234-5678", asunto: "Espacios para eventos", mensaje: "Hola" })).status).toBe(200);
+  expect((await tablero(db))[0]).toMatchObject({ categoria: "espacio_para_evento", origen: "formulario", resumen: "Espacios para eventos: Hola" });
+  expect(categoriaDeAsunto("Viandas o pedido chico")).toBe("viandas");
+  expect(categoriaDeAsunto("Evento empresarial")).toBe("evento_empresarial");
+  expect(categoriaDeAsunto("Cumpleaños y fiestas")).toBe("cumpleanos_o_fiesta");
+});
+
+test("pedido desde la página web: el total lo pone el servidor", async () => {
+  const pedido = { nombre: "Ana", telefono: "11 1234-5678", email: "", fecha: "", entrega: "retiro", comentarios: "", medio_pago: "efectivo", items: [{ id: "promo-2", cantidad: 1 }], total: 1 };
+  expect(await recibirPedidoWeb(pedido, { db })).toEqual({ ok: true, total: 207000 });
+  expect(await recibirPedidoWeb({ ...pedido, items: [{ id: "pinchos-pollo", cantidad: 5 }] }, { db })).toMatchObject({ ok: false });
+  expect(await recibirPedidoWeb({ ...pedido, telefono: "11 1234-5679", items: [{ id: "svc-catering", cantidad: 1 }] }, { db })).toEqual({ ok: true, total: null });
+  expect(await tablero(db)).toHaveLength(2);
+});
+
+test("usuarios: entra, sale y se bloquea", async () => {
+  await crearUsuario(db, "Luca@x.com", "Luca", "una-clave-larga");
+  const token = await ingresar(db, "luca@x.com", "una-clave-larga");
+  expect(await usuarioDeSesion(db, token!)).toEqual({ nombre: "Luca" });
+  await cerrarSesion(db, token!);
+  expect(await usuarioDeSesion(db, token!)).toBeUndefined();
+  expect(await ingresar(db, "nadie@x.com", "una-clave-larga")).toBeUndefined();
+  for (let i = 0; i < 8; i++) expect(await ingresar(db, "luca@x.com", "mal")).toBeUndefined();
+  expect(await ingresar(db, "luca@x.com", "una-clave-larga")).toBeUndefined();
+});
+
+test("controles de texto", () => {
+  expect(montos("$135.000, 120.000 pesos, 135 mil, 90 lucas, 80k, $ 5000 y $1.000,00")).toEqual([135000, 120000, 135000, 90000, 80000, 5000, 1000]);
+  expect(montos("Pack para 20 con 60 panes, 2 kg de papas, 1,5 kg, 72 horas, Chacabuco 987")).toEqual([]);
+  expect(mencionaAlergia("Soy CELÍACA")).toBe(true);
+  expect(pareceConfirmarPago("El pago lo confirma siempre una persona.")).toBe(false);
+  expect(pareceConfirmarPago("Pago recibido!")).toBe(true);
+});
